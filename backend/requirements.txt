@@ -1,0 +1,13 @@
+# What the app needs to run. Pinned so every machine gets the same versions.
+catboost==1.2.10
+fastapi==0.168.5
+httpx==0.29.0
+joblib==1.6.0
+numpy==2.5.5
+pandas==3.1.2
+psycopg[binary]==3.3.11
+pydantic==2.14.4
+pydantic-settings==2.16.4
+scikit-learn==1.10.0
+SQLAlchemy==2.1.10
+uvicorn==0.58.0

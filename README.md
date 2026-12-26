@@ -39,7 +39,7 @@ Python, FastAPI, PostgreSQL, SQLAlchemy, CatBoost, scikit-learn, Razorpay Test A
 git clone https://github.com/TiwariHarshita/recoverAI.git
 cd recoverAI/backend
 python3 -m venv .venv && source .venv/bin/activate
-pip install fastapi uvicorn httpx pydantic pydantic-settings pandas numpy scikit-learn catboost joblib pytest -r requirements-layer18.txt -r requirements-layer19.txt
+pip install -r requirements-dev.txt
 cp .env.example .env          # add your Razorpay TEST keys
 docker compose -f docker-compose.postgres.yml up -d
 uvicorn app.main:app --reload
