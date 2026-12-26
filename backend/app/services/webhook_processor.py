@@ -145,7 +145,7 @@ class RazorpayWebhookProcessor:
             return self._handle_subscription_failure(event)
 
         if event_type in {"subscription.charged", "subscription.activated"} and event.subscription is not None:
-            case = self.cases.find_open_by_subscription_id(event.subscription.id)
+            case = self.cases.lock_open_by_subscription_id(event.subscription.id)
             if case is None:
                 return None
             amount = event.payment.amount if event.payment is not None else case.amount_at_risk
@@ -156,7 +156,7 @@ class RazorpayWebhookProcessor:
             return self._handle_invoice_overdue(event)
 
         if event_type == "invoice.partially_paid" and event.invoice is not None:
-            case = self.cases.find_open_by_invoice_id(event.invoice.id)
+            case = self.cases.lock_open_by_invoice_id(event.invoice.id)
             if case is None and event.invoice.amount_due > 0:
                 case = self._create_invoice_case(event)
             if case is None:
@@ -175,7 +175,7 @@ class RazorpayWebhookProcessor:
             return case.id
 
         if event_type == "invoice.paid" and event.invoice is not None:
-            case = self.cases.find_open_by_invoice_id(event.invoice.id)
+            case = self.cases.lock_open_by_invoice_id(event.invoice.id)
             if case is None:
                 return None
             self._recover_case(case, case.amount_at_risk, event_type)
@@ -187,7 +187,7 @@ class RazorpayWebhookProcessor:
         payment = event.payment
         assert payment is not None
 
-        existing = self.cases.find_open_by_payment_id(payment.id)
+        existing = self.cases.lock_open_by_payment_id(payment.id)
         if existing is not None:
             return existing.id
 
@@ -240,10 +240,14 @@ class RazorpayWebhookProcessor:
         if not isinstance(entity, dict):
             return None
         action = self.actions.get(str(entity.get("reference_id") or ""))
-        if action is None or action.metadata.get("razorpay_payment_link_id") != entity.get("id"):
+        if action is None:
             return None
-        case = self.cases.get(action.case_id)
+        case = self.cases.lock(action.case_id, wait=True)
         if case is None or case.merchant_id != event.envelope.account_id:
+            return None
+        # Read the action again: the agent may have only just saved the link's id.
+        action = self.actions.get(action.id)
+        if action is None or action.metadata.get("razorpay_payment_link_id") != entity.get("id"):
             return None
         if case.status == RecoveryCaseStatus.RECOVERED:
             return case.id
@@ -281,7 +285,7 @@ class RazorpayWebhookProcessor:
         subscription = event.subscription
         assert subscription is not None
 
-        existing = self.cases.find_open_by_subscription_id(subscription.id)
+        existing = self.cases.lock_open_by_subscription_id(subscription.id)
         if existing is not None:
             existing.recovery_retry_count = max(existing.recovery_retry_count, subscription.retry_count)
             existing.updated_at = self.clock()
@@ -325,7 +329,7 @@ class RazorpayWebhookProcessor:
     def _handle_invoice_overdue(self, event: NormalizedRazorpayWebhook) -> str:
         invoice = event.invoice
         assert invoice is not None
-        existing = self.cases.find_open_by_invoice_id(invoice.id)
+        existing = self.cases.lock_open_by_invoice_id(invoice.id)
         if existing is not None:
             existing.amount_at_risk = invoice.amount_due
             existing.updated_at = self.clock()
@@ -364,7 +368,7 @@ class RazorpayWebhookProcessor:
         notes = payment_notes(event.payment)
         explicit_case_id = notes.get("recoverai_case_id")
         if explicit_case_id:
-            case = self.cases.get(str(explicit_case_id))
+            case = self.cases.lock(str(explicit_case_id), wait=True)
             if case is not None and case.status not in {
                 RecoveryCaseStatus.RECOVERED,
                 RecoveryCaseStatus.STOPPED,
@@ -372,15 +376,15 @@ class RazorpayWebhookProcessor:
                 return case
 
         if event.payment is not None:
-            case = self.cases.find_open_by_payment_id(event.payment.id)
+            case = self.cases.lock_open_by_payment_id(event.payment.id)
             if case is not None:
                 return case
         if event.subscription is not None:
-            case = self.cases.find_open_by_subscription_id(event.subscription.id)
+            case = self.cases.lock_open_by_subscription_id(event.subscription.id)
             if case is not None:
                 return case
         if event.invoice is not None:
-            return self.cases.find_open_by_invoice_id(event.invoice.id)
+            return self.cases.lock_open_by_invoice_id(event.invoice.id)
         return None
 
     def _recover_case(self, case: RecoveryCase, amount: Decimal, event_type: str) -> None:

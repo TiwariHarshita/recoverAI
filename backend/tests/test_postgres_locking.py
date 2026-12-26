@@ -1,4 +1,4 @@
-"""Two workers must never act on the same case. Only a real PostgreSQL can prove it."""
+"""Workers and webhooks take turns on a case. Only a real PostgreSQL can prove it."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import json
 import os
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from threading import Barrier, Timer
@@ -23,8 +23,10 @@ from app.db.database import session_scope
 from app.db.repositories import RecoveryCaseRepository
 from app.domain.enums import CaseType, RecoveryCaseStatus
 from app.domain.recovery_case import RecoveryCase
+from app.integrations.razorpay_webhooks import RazorpayWebhookSettings
 from app.main import app
 from app.services.recovery_service import RecoveryService, run_due_cases
+from app.services.webhook_processor import RazorpayWebhookProcessor
 
 
 pytestmark = pytest.mark.skipif(
@@ -112,10 +114,129 @@ def test_two_workers_send_each_customer_one_link(db) -> None:
     assert statuses == {RecoveryCaseStatus.ACTION_EXECUTED}
 
 
+# -- payments that arrive while the agent is working ---------------------------
+
+
+def send_webhook(factory, event: str, payload: dict) -> str | None:
+    body = json.dumps(
+        {"event": event, "account_id": "merchant_1", "created_at": 1, "payload": payload}
+    ).encode()
+    with session_scope(factory) as session:
+        return (
+            RazorpayWebhookProcessor(
+                session, settings=RazorpayWebhookSettings(webhook_secret=SECRET)
+            )
+            .process(
+                body,
+                signature=hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest(),
+                razorpay_event_id=None,
+            )
+            .case_id
+        )
+
+
+def payment_captured(factory) -> str | None:
+    payment = {
+        "id": "pay_1",
+        "status": "captured",
+        "amount": 500000,
+        "currency": "INR",
+        "customer_id": "cust_0",
+        "notes": {"recoverai_case_id": "rc_0"},
+    }
+    return send_webhook(factory, "payment.captured", {"payment": {"entity": payment}})
+
+
+def link_paid(factory, reference_id: str) -> str | None:
+    link = {
+        "id": "plink_1",
+        "status": "paid",
+        "reference_id": reference_id,
+        "amount": 500000,
+        "amount_paid": 500000,
+    }
+    return send_webhook(factory, "payment_link.paid", {"payment_link": {"entity": link}})
+
+
+class PaidDuringTheCall(FakeRazorpay):
+    """The customer pays while Razorpay is still answering the agent."""
+
+    def __init__(self, pool, pay) -> None:
+        super().__init__()
+        self.pool, self.pay, self.cancelled = pool, pay, []
+
+    def create_payment_link(self, request):
+        self.webhook = self.pool.submit(self.pay, request.reference_id)
+        wait([self.webhook], timeout=1)
+        return super().create_payment_link(request)
+
+    def cancel_payment_link(self, payment_link_id):
+        self.cancelled.append(payment_link_id)
+
+
+def agent(session, razorpay) -> RecoveryService:
+    return RecoveryService(
+        session,
+        settings=AgentSettings(),
+        razorpay_client=razorpay,
+        probability_model=SameChanceForAll(),
+        clock=lambda: NOON_IN_INDIA,
+    )
+
+
 def assert_fully_recovered(factory) -> None:
     with factory() as session:
         case = RecoveryCaseRepository(session).get("rc_0")
     assert (case.status, case.recovered_amount) == (RecoveryCaseStatus.RECOVERED, Decimal("5000"))
+
+
+def test_payment_during_a_razorpay_call_is_kept_and_the_new_link_is_cancelled(db) -> None:
+    _, factory = db
+    add_cases(factory, 1)
+
+    with ThreadPoolExecutor(1) as pool:
+        razorpay = PaidDuringTheCall(pool, lambda _: payment_captured(factory))
+        with session_scope(factory) as session:
+            agent(session, razorpay).start("rc_0")
+        assert razorpay.webhook.result(timeout=10) == "rc_0"
+    with session_scope(factory) as session:
+        agent(session, razorpay).settle("rc_0")
+
+    assert_fully_recovered(factory)
+    assert razorpay.cancelled == ["plink_1"]
+
+
+def test_link_paid_before_the_agent_saved_its_id_is_not_ignored(db) -> None:
+    _, factory = db
+    add_cases(factory, 1)
+
+    with ThreadPoolExecutor(1) as pool:
+        razorpay = PaidDuringTheCall(pool, lambda reference: link_paid(factory, reference))
+        with session_scope(factory) as session:
+            agent(session, razorpay).start("rc_0")
+        assert razorpay.webhook.result(timeout=10) == "rc_0"
+
+    assert_fully_recovered(factory)
+
+
+def test_no_link_is_sent_if_the_customer_pays_just_before_the_call(db) -> None:
+    _, factory = db
+    add_cases(factory, 1)
+    razorpay = FakeRazorpay()
+
+    with session_scope(factory) as session:
+        save_plan = session.commit
+
+        def save_plan_then_customer_pays():
+            save_plan()
+            session.commit = save_plan
+            payment_captured(factory)
+
+        session.commit = save_plan_then_customer_pays
+        agent(session, razorpay).start("rc_0")
+
+    assert razorpay.references == []
+    assert_fully_recovered(factory)
 
 
 def test_a_waiting_webhook_does_not_freeze_the_server(db, monkeypatch) -> None:

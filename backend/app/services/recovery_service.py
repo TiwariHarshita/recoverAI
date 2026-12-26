@@ -112,7 +112,7 @@ class RecoveryService:
 
     def start(self, case_id: str) -> RecoveryCase:
         """Take the first step on a new case. Safe to call twice."""
-        case = self._require(case_id)
+        case = self._require(case_id, wait=True)
         if case.status not in NEW:
             return case
         return self._plan(case)
@@ -290,7 +290,11 @@ class RecoveryService:
             )
             return self._schedule(case, action, action.scheduled_for, explanation)
         # Save the plan before calling Razorpay, so a crash can be resumed safely.
+        # Saving releases the case, so take it back and see if anything changed.
         self.session.commit()
+        case = self._require(case.id, wait=True)
+        if case.status != RecoveryCaseStatus.PLANNED or case.selected_action_id != action.id:
+            return case
         return self._execute(case, action)
 
     def _stopping_reason(
@@ -443,7 +447,7 @@ class RecoveryService:
 
     def settle(self, case_id: str) -> RecoveryCase:
         """After full payment, make sure nothing else can be collected."""
-        case = self._require(case_id)
+        case = self._require(case_id, wait=True)
         if case.status == RecoveryCaseStatus.RECOVERED:
             self._cancel_pending_action(case)
             self._cancel_link_quietly(case)
@@ -641,8 +645,8 @@ class RecoveryService:
     def _selected(self, case: RecoveryCase) -> RecoveryAction | None:
         return self.actions.get(case.selected_action_id) if case.selected_action_id else None
 
-    def _require(self, case_id: str) -> RecoveryCase:
-        case = self.cases.lock(case_id)
+    def _require(self, case_id: str, *, wait: bool = False) -> RecoveryCase:
+        case = self.cases.lock(case_id, wait=wait)
         if case is None:
             raise LookupError(f"No available recovery case {case_id}.")
         return case

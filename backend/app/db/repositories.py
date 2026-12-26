@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import (
@@ -250,53 +250,36 @@ class RecoveryCaseRepository:
             stmt = stmt.limit(limit)
         return [self._to_domain(row) for row in self.session.scalars(stmt).all()]
 
-    def lock(self, case_id: str) -> RecoveryCase | None:
-        """Take the row for this transaction, or None if another worker has it."""
+    # Anything that changes a case must hold its lock until it commits. Otherwise
+    # it can save an old copy over a payment that has just been recorded.
+
+    def lock(self, case_id: str, *, wait: bool = False) -> RecoveryCase | None:
+        """Take the case for this transaction and read its latest values.
+
+        If someone else has it, wait for them, or return None when ``wait`` is False.
+        """
         row = self.session.scalar(
             select(RecoveryCaseRecord)
             .where(RecoveryCaseRecord.id == case_id)
-            .with_for_update(skip_locked=True)
+            .with_for_update(skip_locked=not wait)
             .execution_options(populate_existing=True)
         )
         return None if row is None else self._to_domain(row)
 
-    def find_open_by_payment_id(self, payment_id: str) -> RecoveryCase | None:
-        stmt = (
-            select(RecoveryCaseRecord)
-            .where(
-                RecoveryCaseRecord.payment_id == payment_id,
-                RecoveryCaseRecord.status.notin_([
-                    RecoveryCaseStatus.RECOVERED.value,
-                    RecoveryCaseStatus.STOPPED.value,
-                ]),
-            )
-            .order_by(RecoveryCaseRecord.created_at.desc())
-            .limit(1)
-        )
-        row = self.session.scalar(stmt)
-        return None if row is None else self._to_domain(row)
+    def lock_open_by_payment_id(self, payment_id: str) -> RecoveryCase | None:
+        return self._lock_open(RecoveryCaseRecord.payment_id == payment_id)
 
-    def find_open_by_subscription_id(self, subscription_id: str) -> RecoveryCase | None:
-        stmt = (
-            select(RecoveryCaseRecord)
-            .where(
-                RecoveryCaseRecord.subscription_id == subscription_id,
-                RecoveryCaseRecord.status.notin_([
-                    RecoveryCaseStatus.RECOVERED.value,
-                    RecoveryCaseStatus.STOPPED.value,
-                ]),
-            )
-            .order_by(RecoveryCaseRecord.created_at.desc())
-            .limit(1)
-        )
-        row = self.session.scalar(stmt)
-        return None if row is None else self._to_domain(row)
+    def lock_open_by_subscription_id(self, subscription_id: str) -> RecoveryCase | None:
+        return self._lock_open(RecoveryCaseRecord.subscription_id == subscription_id)
 
-    def find_open_by_invoice_id(self, invoice_id: str) -> RecoveryCase | None:
-        stmt = (
+    def lock_open_by_invoice_id(self, invoice_id: str) -> RecoveryCase | None:
+        return self._lock_open(RecoveryCaseRecord.invoice_id == invoice_id)
+
+    def _lock_open(self, matches: ColumnElement[bool]) -> RecoveryCase | None:
+        row = self.session.scalar(
             select(RecoveryCaseRecord)
             .where(
-                RecoveryCaseRecord.invoice_id == invoice_id,
+                matches,
                 RecoveryCaseRecord.status.notin_([
                     RecoveryCaseStatus.RECOVERED.value,
                     RecoveryCaseStatus.STOPPED.value,
@@ -304,8 +287,9 @@ class RecoveryCaseRepository:
             )
             .order_by(RecoveryCaseRecord.created_at.desc())
             .limit(1)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        row = self.session.scalar(stmt)
         return None if row is None else self._to_domain(row)
 
     @staticmethod
@@ -343,11 +327,16 @@ class RecoveryActionRepository:
         return action
 
     def get(self, action_id: str) -> RecoveryAction | None:
-        row = self.session.get(RecoveryActionRecord, action_id)
+        row = self.session.get(RecoveryActionRecord, action_id, populate_existing=True)
         return None if row is None else self._to_domain(row)
 
     def list_for_case(self, case_id: str) -> list[RecoveryAction]:
-        stmt = select(RecoveryActionRecord).where(RecoveryActionRecord.case_id == case_id).order_by(RecoveryActionRecord.created_at)
+        stmt = (
+            select(RecoveryActionRecord)
+            .where(RecoveryActionRecord.case_id == case_id)
+            .order_by(RecoveryActionRecord.created_at)
+            .execution_options(populate_existing=True)
+        )
         return [self._to_domain(row) for row in self.session.scalars(stmt).all()]
 
     @staticmethod
