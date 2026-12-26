@@ -40,7 +40,6 @@ from app.domain.enums import (
     ActionStatus,
     AuditActor,
     AuditEventType,
-    RecoveryActionType,
     RecoveryCaseStatus,
 )
 from app.integrations.razorpay import PaymentLinkRequest, RazorpayAPIError

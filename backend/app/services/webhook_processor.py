@@ -24,10 +24,7 @@ from app.domain.enums import (
     AuditEventType,
     CaseType,
     FailureClass,
-    InvoiceStatus,
-    PaymentStatus,
     RecoveryCaseStatus,
-    SubscriptionStatus,
 )
 from app.domain.recovery_case import RecoveryCase
 from app.integrations.razorpay_webhooks import (
@@ -221,7 +218,7 @@ class RazorpayWebhookProcessor:
             attempt_count=payment.attempt_number,
             metadata={"source": "razorpay_webhook", "event_id": event.envelope.event_id},
         )
-        diagnosis = apply_diagnosis(case)
+        apply_diagnosis(case)
         self.cases.save(case)
         self._audit(
             case.id,

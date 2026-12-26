@@ -50,7 +50,8 @@ uvicorn app.main:app --reload
 From the `backend` folder:
 
 ```bash
-PYTHONPATH=.:.. python -m pytest tests -q
+ruff check .            # code check
+python -m pytest -n auto
 ```
 
 248 tests cover diagnosis, policy checks, action selection, webhooks and evaluation.
