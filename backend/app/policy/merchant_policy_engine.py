@@ -35,7 +35,11 @@ class MerchantPolicyEngine:
     permitted under merchant policy and current case state.
     """
 
+    # Retries are here too: Razorpay cannot charge a customer again by itself,
+    # so a retry is a new payment link that has to be sent to them.
     CUSTOMER_CONTACT_ACTIONS = {
+        RecoveryActionType.IMMEDIATE_RETRY,
+        RecoveryActionType.DELAYED_RETRY,
         RecoveryActionType.CREATE_PAYMENT_LINK,
         RecoveryActionType.REQUEST_NEW_PAYMENT_METHOD,
         RecoveryActionType.SEND_REMINDER,

@@ -156,7 +156,8 @@ class RecoveryService:
         if decision.decision == PolicyDecision.BLOCKED:
             return self._cancel_and_replan(case, action, decision.explanation)
         if decision.decision == PolicyDecision.DEFERRED:
-            return self._schedule(case, action, decision.eligible_at, decision.explanation)
+            run_at = max(decision.eligible_at, action.scheduled_for or decision.eligible_at)
+            return self._schedule(case, action, run_at, decision.explanation)
         action.status = ActionStatus.APPROVED
         return self._execute(case, action)
 
@@ -252,6 +253,11 @@ class RecoveryService:
                 if not candidates
                 else "Merchant policy blocked every remaining action.",
             )
+
+        if action.action_type == RecoveryActionType.DELAYED_RETRY:
+            # Quiet hours may push the retry later, but never make it earlier.
+            wait_until = self.clock() + timedelta(hours=self.settings.delayed_retry_hours)
+            action.scheduled_for = max(wait_until, action.scheduled_for or wait_until)
 
         case.selected_action_id = action.id
         case.predicted_recovery_probability = action.predicted_recovery_probability

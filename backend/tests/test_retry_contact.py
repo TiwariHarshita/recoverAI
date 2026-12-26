@@ -1,0 +1,237 @@
+"""A retry is a new payment link, so it must reach the customer and obey contact rules."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+import numpy as np
+import pytest
+
+from app.config import AgentSettings
+from app.db.database import build_engine, build_session_factory, create_schema
+from app.db.repositories import (
+    CustomerRepository,
+    RecoveryActionRepository,
+    RecoveryCaseRepository,
+)
+from app.domain.actions import RecoveryAction
+from app.domain.customer import Customer
+from app.domain.enums import (
+    ActionStatus,
+    CaseType,
+    CommunicationChannel,
+    FailureClass,
+    PolicyDecision,
+    RecoveryActionType,
+    RecoveryCaseStatus,
+)
+from app.domain.policies import MerchantPolicy
+from app.domain.recovery_case import RecoveryCase
+from app.policy import MerchantPolicyEngine
+from app.policy.models import PolicyContext, PolicyReason
+from app.services.action_executor import PAYMENT_LINK_ACTIONS
+from app.services.candidate_actions import generate_candidate_actions
+from app.services.diagnosis import diagnose_case
+from app.services.recovery_service import RecoveryService
+
+
+# The default quiet hours are 21:00 to 08:00 in India.
+DAY = datetime(2026, 8, 24, 6, 30, tzinfo=timezone.utc)  # 12:00 in India
+NIGHT = datetime(2026, 8, 24, 17, 30, tzinfo=timezone.utc)  # 23:00 in India
+RETRIES = [RecoveryActionType.IMMEDIATE_RETRY, RecoveryActionType.DELAYED_RETRY]
+
+
+def make_case(now: datetime, amount: str = "5000") -> RecoveryCase:
+    return RecoveryCase(
+        id="rc_retry",
+        merchant_id="merchant_test",
+        customer_id="cust_test",
+        case_type=CaseType.PAYMENT_FAILURE,
+        amount_at_risk=Decimal(amount),
+        error_reason="insufficient_funds",
+        created_at=now,
+        updated_at=now,
+    )
+
+
+def sms(action_type: RecoveryActionType, **values) -> RecoveryAction:
+    return RecoveryAction(
+        case_id="rc_retry", action_type=action_type, channel=CommunicationChannel.SMS, **values
+    )
+
+
+def check(action: RecoveryAction, now: datetime, **context):
+    return MerchantPolicyEngine().evaluate(
+        make_case(now),
+        action,
+        MerchantPolicy(merchant_id="merchant_test"),
+        PolicyContext(now=now, **context),
+    )
+
+
+# -- rules -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("failure_class", list(FailureClass))
+def test_every_suggested_link_has_a_way_to_reach_the_customer(failure_class) -> None:
+    case = make_case(DAY)
+    diagnosis = diagnose_case(case).model_copy(update={"failure_class": failure_class})
+
+    for action in generate_candidate_actions(case, diagnosis).actions:
+        if action.action_type in PAYMENT_LINK_ACTIONS | {RecoveryActionType.DELAYED_RETRY}:
+            assert action.channel != CommunicationChannel.NONE, action.action_type
+
+
+@pytest.mark.parametrize("action_type", RETRIES)
+def test_retry_respects_do_not_contact(action_type) -> None:
+    result = check(sms(action_type), DAY, customer_do_not_contact=True)
+
+    assert result.decision == PolicyDecision.BLOCKED
+    assert result.reason == PolicyReason.CUSTOMER_DO_NOT_CONTACT
+
+
+@pytest.mark.parametrize("action_type", RETRIES)
+def test_retry_waits_for_quiet_hours_to_end(action_type) -> None:
+    result = check(sms(action_type), NIGHT)
+
+    assert result.decision == PolicyDecision.DEFERRED
+    assert result.reason == PolicyReason.QUIET_HOURS
+
+
+@pytest.mark.parametrize("action_type", RETRIES)
+def test_sent_retries_use_up_the_contact_limit(action_type) -> None:
+    sent = [
+        sms(
+            action_type,
+            status=ActionStatus.EXECUTED,
+            created_at=DAY - timedelta(days=days),
+            executed_at=DAY - timedelta(days=days),
+        )
+        for days in (1, 2, 3)
+    ]
+
+    result = check(sms(RecoveryActionType.SEND_REMINDER), DAY, action_history=sent)
+
+    assert result.decision == PolicyDecision.BLOCKED
+    assert result.reason == PolicyReason.CONTACT_LIMIT_REACHED
+
+
+# -- the whole agent -----------------------------------------------------------
+
+
+class PrefersDelayedRetry:
+    def predict_recovery_probability(self, frame):
+        return np.where(frame["action_type"] == "delayed_retry", 0.9, 0.1)
+
+
+class FakeRazorpay:
+    def __init__(self) -> None:
+        self.requests = []
+
+    def create_payment_link(self, request):
+        self.requests.append(request)
+        return {"id": "plink_1", "short_url": "https://rzp.io/i/1", "status": "created"}
+
+
+class Agent:
+    def __init__(self, session, now: datetime, *, amount: str, do_not_contact: bool) -> None:
+        self.session, self.now, self.razorpay = session, now, FakeRazorpay()
+        CustomerRepository(session).save(
+            Customer(
+                id="cust_test",
+                merchant_id="merchant_test",
+                phone="+919999999999",
+                created_at=now - timedelta(days=100),
+                historical_payment_success_rate=0.9,
+                do_not_contact=do_not_contact,
+            )
+        )
+        RecoveryCaseRepository(session).save(make_case(now, amount))
+        session.commit()
+        self.service = RecoveryService(
+            session,
+            settings=AgentSettings(notify_customers=True),
+            razorpay_client=self.razorpay,
+            probability_model=PrefersDelayedRetry(),
+            clock=lambda: self.now,
+        )
+
+    @property
+    def case(self) -> RecoveryCase:
+        return RecoveryCaseRepository(self.session).get("rc_retry")
+
+    @property
+    def action(self) -> RecoveryAction:
+        return RecoveryActionRepository(self.session).get(self.case.selected_action_id)
+
+
+@pytest.fixture
+def start_agent():
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    create_schema(engine)
+    session = build_session_factory(engine)()
+
+    def start(now, *, amount="5000", do_not_contact=False) -> Agent:
+        agent = Agent(session, now, amount=amount, do_not_contact=do_not_contact)
+        agent.service.start("rc_retry")
+        return agent
+
+    yield start
+    session.close()
+    engine.dispose()
+
+
+def test_delayed_retry_is_texted_to_the_customer_after_its_wait(start_agent) -> None:
+    agent = start_agent(DAY)
+    assert agent.action.action_type == RecoveryActionType.DELAYED_RETRY
+    assert agent.action.scheduled_for == DAY + timedelta(hours=24)
+
+    agent.now = DAY + timedelta(hours=24)
+    assert agent.service.step("rc_retry")
+
+    assert len(agent.razorpay.requests) == 1
+    assert agent.razorpay.requests[0].notify_sms is True
+    assert agent.razorpay.requests[0].customer.contact == "+919999999999"
+    assert agent.action.metadata["customer_notified"] is True
+    assert agent.case.previous_contacts == 1
+
+
+def test_delayed_retry_planned_at_night_keeps_its_wait_and_then_avoids_the_night(
+    start_agent,
+) -> None:
+    agent = start_agent(NIGHT)
+    # Not 08:00 the next morning, which would be only nine hours later.
+    assert agent.action.scheduled_for == NIGHT + timedelta(hours=24)
+
+    agent.now = NIGHT + timedelta(hours=24)
+    agent.service.step("rc_retry")
+    morning = NIGHT + timedelta(hours=33)  # 08:00 in India
+    assert agent.razorpay.requests == []
+    assert agent.action.scheduled_for == morning
+
+    agent.now = morning
+    agent.service.step("rc_retry")
+    assert len(agent.razorpay.requests) == 1
+
+
+def test_approving_a_delayed_retry_at_night_keeps_its_wait(start_agent) -> None:
+    agent = start_agent(NIGHT, amount="30000")
+    assert agent.case.status == RecoveryCaseStatus.WAITING_APPROVAL
+
+    agent.service.approve("rc_retry", approver="Asha")
+
+    assert agent.case.status == RecoveryCaseStatus.ACTION_SCHEDULED
+    assert agent.action.scheduled_for == NIGHT + timedelta(hours=24)
+    assert agent.razorpay.requests == []
+
+
+def test_do_not_contact_customer_is_never_sent_a_retry(start_agent) -> None:
+    agent = start_agent(DAY, do_not_contact=True)
+
+    for _ in range(8):
+        agent.now += timedelta(days=1)
+        agent.service.step("rc_retry")
+
+    assert agent.razorpay.requests == []
+    assert agent.case.status == RecoveryCaseStatus.ESCALATED

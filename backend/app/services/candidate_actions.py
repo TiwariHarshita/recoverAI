@@ -73,6 +73,7 @@ def generate_candidate_actions(
                 make_action(
                     case,
                     RecoveryActionType.IMMEDIATE_RETRY,
+                    channel=CommunicationChannel.SMS,
                     reason=(
                         "Authentication failures are often temporary and "
                         "may succeed on a fresh attempt."
@@ -112,6 +113,7 @@ def generate_candidate_actions(
                 make_action(
                     case,
                     RecoveryActionType.DELAYED_RETRY,
+                    channel=CommunicationChannel.SMS,
                     reason=(
                         "A delayed retry may succeed after the customer's "
                         "available balance changes."
@@ -285,6 +287,7 @@ def generate_candidate_actions(
                 make_action(
                     case,
                     RecoveryActionType.DELAYED_RETRY,
+                    channel=CommunicationChannel.SMS,
                     reason=(
                         "Some limits may reset after a time window."
                     ),
@@ -320,6 +323,7 @@ def generate_candidate_actions(
                 make_action(
                     case,
                     RecoveryActionType.DELAYED_RETRY,
+                    channel=CommunicationChannel.SMS,
                     reason=(
                         "Some issuer declines may be temporary."
                     ),
@@ -405,6 +409,7 @@ def generate_candidate_actions(
                 make_action(
                     case,
                     RecoveryActionType.IMMEDIATE_RETRY,
+                    channel=CommunicationChannel.SMS,
                     reason=(
                         "A timeout may be transient and a fresh payment "
                         "attempt may succeed."
@@ -422,6 +427,7 @@ def generate_candidate_actions(
                 make_action(
                     case,
                     RecoveryActionType.DELAYED_RETRY,
+                    channel=CommunicationChannel.SMS,
                     reason=(
                         "If the timeout reflects temporary infrastructure "
                         "issues, a delayed retry may succeed."
@@ -440,6 +446,7 @@ def generate_candidate_actions(
                 make_action(
                     case,
                     RecoveryActionType.IMMEDIATE_RETRY,
+                    channel=CommunicationChannel.SMS,
                     reason=(
                         "Technical payment failures can be transient."
                     ),
@@ -447,6 +454,7 @@ def generate_candidate_actions(
                 make_action(
                     case,
                     RecoveryActionType.DELAYED_RETRY,
+                    channel=CommunicationChannel.SMS,
                     reason=(
                         "A delayed retry may avoid a temporary outage."
                     ),
@@ -481,6 +489,7 @@ def generate_candidate_actions(
                 make_action(
                     case,
                     RecoveryActionType.DELAYED_RETRY,
+                    channel=CommunicationChannel.SMS,
                     reason=(
                         "A temporary mandate-processing failure may "
                         "recover later."
