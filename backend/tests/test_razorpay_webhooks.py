@@ -14,6 +14,7 @@ from app.db import (
     AuditEventRepository,
     InvoiceRepository,
     PaymentRepository,
+    RecoveryActionRepository,
     RecoveryCaseRepository,
     SubscriptionRepository,
     WebhookEventRepository,
@@ -22,11 +23,13 @@ from app.db import (
     create_schema,
     session_scope,
 )
+from app.domain.actions import RecoveryAction
 from app.domain.enums import (
     CaseType,
     FailureClass,
     InvoiceStatus,
     PaymentStatus,
+    RecoveryActionType,
     RecoveryCaseStatus,
     SubscriptionStatus,
 )
@@ -356,6 +359,49 @@ def test_invoice_partial_payment_updates_amount_at_risk(db):
         assert case.amount_at_risk == Decimal("5000.00")
         assert case.recovered_amount == Decimal("2000.00")
         assert case.status != RecoveryCaseStatus.RECOVERED
+
+
+def test_link_and_invoice_part_payments_are_added_together(db):
+    _, factory = db
+    expired = raw_event("invoice.expired", invoice_entity(status="expired"))
+    case_id = process(factory, expired, "evt_invoice_expired_parts").case_id
+    with factory() as session:
+        RecoveryActionRepository(session).save(
+            RecoveryAction(
+                id="act_link",
+                case_id=case_id,
+                action_type=RecoveryActionType.OFFER_PARTIAL_PAYMENT,
+                metadata={"razorpay_payment_link_id": "plink_1"},
+            )
+        )
+        session.commit()
+
+    def pay_link(paid: int, event_id: str) -> None:
+        link = {
+            "id": "plink_1",
+            "status": "partially_paid",
+            "reference_id": "act_link",
+            "amount_paid": paid,
+        }
+        body = raw_event("payment_link.partially_paid", {"payment_link": {"entity": link}})
+        process(factory, body, event_id)
+
+    def pay_invoice(paid: int, event_id: str) -> None:
+        entity = invoice_entity(
+            status="partially_paid", amount_due=500000 - paid, amount_paid=paid
+        )
+        process(factory, raw_event("invoice.partially_paid", entity), event_id)
+
+    def recovered() -> Decimal:
+        with factory() as session:
+            return RecoveryCaseRepository(session).get(case_id).recovered_amount
+
+    pay_link(200000, "evt_link_1")
+    assert recovered() == Decimal("2000")
+    pay_invoice(100000, "evt_invoice_1")
+    assert recovered() == Decimal("3000")
+    pay_link(250000, "evt_link_2")
+    assert recovered() == Decimal("3500")
 
 
 def test_invoice_paid_recovers_existing_case(db):

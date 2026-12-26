@@ -163,15 +163,8 @@ class RazorpayWebhookProcessor:
                 return None
             baseline_paid = Decimal(str(case.metadata.get("provider_amount_paid_at_case_creation", "0")))
             provider_recovered = max(Decimal("0"), event.invoice.amount_paid - baseline_paid)
-            case.recovered_amount = min(case.amount_at_risk, provider_recovered)
-            case.updated_at = self.clock()
-            self.cases.save(case)
-            self._audit(
-                case.id,
-                AuditEventType.PAYMENT_RECEIVED,
-                "Razorpay reported a partial invoice payment.",
-                {"invoice_id": event.invoice.id, "amount_paid": str(event.invoice.amount_paid)},
-            )
+            case.metadata = {**case.metadata, "paid_on_invoice": str(provider_recovered)}
+            self._recover_case(case, self._total_paid(case), event_type)
             return case.id
 
         if event_type == "invoice.paid" and event.invoice is not None:
@@ -261,16 +254,18 @@ class RazorpayWebhookProcessor:
         }
         self.actions.save(action)
 
-        # Add up every link on the case, so a part payment is never counted twice.
-        total = sum(
-            (
-                Decimal(str(item.metadata.get("amount_paid", "0")))
-                for item in self.actions.list_for_case(case.id)
-            ),
-            Decimal("0"),
-        )
-        self._recover_case(case, total, event.envelope.event_type)
+        self._recover_case(case, self._total_paid(case), event.envelope.event_type)
         return case.id
+
+    def _total_paid(self, case: RecoveryCase) -> Decimal:
+        """Add up every link and the invoice itself, so no part payment is lost or counted twice."""
+        return sum(
+            (
+                Decimal(str(action.metadata.get("amount_paid", "0")))
+                for action in self.actions.list_for_case(case.id)
+            ),
+            Decimal(str(case.metadata.get("paid_on_invoice", "0"))),
+        )
 
     def _mark_link_paid(self, case: RecoveryCase, event: NormalizedRazorpayWebhook) -> None:
         """Razorpay also reports the payment behind a paid link, sometimes first."""
