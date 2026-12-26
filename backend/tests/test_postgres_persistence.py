@@ -13,9 +13,6 @@ from app.db import (
     RecoveryActionRepository,
     RecoveryCaseRepository,
     SubscriptionRepository,
-    build_engine,
-    build_session_factory,
-    create_schema,
     session_scope,
 )
 from app.domain.actions import RecoveryAction
@@ -43,17 +40,6 @@ from app.domain.subscription import Subscription
 
 
 NOW = datetime(2026, 8, 23, 12, 0, tzinfo=timezone.utc)
-
-
-@pytest.fixture()
-def db():
-    engine = build_engine("sqlite+pysqlite:///:memory:")
-    create_schema(engine)
-    factory = build_session_factory(engine)
-    try:
-        yield engine, factory
-    finally:
-        engine.dispose()
 
 
 def make_case(**overrides):
