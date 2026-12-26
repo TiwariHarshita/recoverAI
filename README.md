@@ -54,7 +54,7 @@ ruff check .            # code check
 python -m pytest -n auto
 ```
 
-248 tests cover diagnosis, policy checks, action selection, webhooks and evaluation.
+The PostgreSQL locking tests are skipped unless `TEST_DATABASE_URL` points to a PostgreSQL database whose name ends in `_test`. Those tests delete every table in it. GitHub Actions runs all of this on every push.
 
 ## Project structure
 
