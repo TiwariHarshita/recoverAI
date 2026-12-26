@@ -287,15 +287,32 @@ def test_stop_closes_case(repositories) -> None:
         RecoveryActionType.OFFER_PARTIAL_PAYMENT,
     ],
 )
-def test_future_responsibility_actions_are_explicitly_rejected(repositories, action_type) -> None:
+def test_every_money_request_becomes_a_payment_link(repositories, action_type) -> None:
     action = make_action(action_type)
     case = make_case(action)
+    client = RecordingRazorpayClient()
 
-    with pytest.raises(ValueError, match="intentionally deferred"):
-        executor(repositories).execute(case, action)
+    executor(repositories, razorpay_client=client).execute(case, action)
 
-    assert repositories[0].saved == []
-    assert repositories[1].saved == []
+    assert action.status == ActionStatus.EXECUTED
+    assert action.executed_at == NOW
+    assert case.status == RecoveryCaseStatus.ACTION_EXECUTED
+
+    assert len(client.requests) == 1
+    request = client.requests[0]
+    assert request.amount_subunits == 499950
+    assert request.reference_id == action.id
+    # Only a partial-payment offer may accept less than the full amount.
+    assert request.accept_partial is (
+        action_type == RecoveryActionType.OFFER_PARTIAL_PAYMENT
+    )
+
+    assert action.metadata["razorpay_payment_link_id"] == "plink_test_123"
+    assert "₹4,999.50" in action.metadata["message"]
+    assert "https://rzp.io/i/test123" in action.metadata["message"]
+
+    assert len(repositories[0].saved) == 1
+    assert len(repositories[1].saved) == 1
 
 
 def test_action_still_requiring_human_approval_cannot_execute(repositories) -> None:
