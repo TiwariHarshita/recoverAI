@@ -2,19 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import hmac
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from threading import Barrier
+from threading import Barrier, Timer
 
+import httpx
 import numpy as np
 import pytest
 
+from app.api.deps import get_db_session
+from app.api.webhooks import get_agent_runner
 from app.config import AgentSettings
+from app.db.database import session_scope
 from app.db.repositories import RecoveryCaseRepository
 from app.domain.enums import CaseType, RecoveryCaseStatus
 from app.domain.recovery_case import RecoveryCase
+from app.main import app
 from app.services.recovery_service import RecoveryService, run_due_cases
 
 
@@ -23,6 +32,7 @@ pytestmark = pytest.mark.skipif(
     reason="Set TEST_DATABASE_URL to a PostgreSQL database.",
 )
 
+SECRET = "test-only-secret"
 NOON_IN_INDIA = datetime(2026, 8, 24, 6, 30, tzinfo=timezone.utc)
 
 
@@ -100,3 +110,67 @@ def test_two_workers_send_each_customer_one_link(db) -> None:
     with factory() as session:
         statuses = {case.status for case in RecoveryCaseRepository(session).list_recent()}
     assert statuses == {RecoveryCaseStatus.ACTION_EXECUTED}
+
+
+def assert_fully_recovered(factory) -> None:
+    with factory() as session:
+        case = RecoveryCaseRepository(session).get("rc_0")
+    assert (case.status, case.recovered_amount) == (RecoveryCaseStatus.RECOVERED, Decimal("5000"))
+
+
+def test_a_waiting_webhook_does_not_freeze_the_server(db, monkeypatch) -> None:
+    _, factory = db
+    add_cases(factory, 1)
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", SECRET)
+    body = json.dumps(
+        {
+            "event": "payment.captured",
+            "account_id": "merchant_1",
+            "created_at": 1,
+            "payload": {
+                "payment": {
+                    "entity": {
+                        "id": "pay_1",
+                        "status": "captured",
+                        "amount": 500000,
+                        "currency": "INR",
+                        "notes": {"recoverai_case_id": "rc_0"},
+                    }
+                }
+            },
+        }
+    ).encode()
+    signature = hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
+
+    def session_for_request():
+        with session_scope(factory) as session:
+            yield session
+
+    async def scenario() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            with factory() as worker:
+                RecoveryCaseRepository(worker).lock("rc_0")
+                release = Timer(3, worker.rollback)
+                release.start()
+                webhook = asyncio.create_task(
+                    client.post(
+                        "/webhooks/razorpay",
+                        content=body,
+                        headers={"x-razorpay-signature": signature},
+                    )
+                )
+                await asyncio.sleep(0.5)
+                assert not webhook.done()
+                assert (await client.get("/health")).status_code == 200
+                assert not webhook.done(), "The server only answered once the lock was released."
+                release.join()
+                assert (await webhook).status_code == 200
+
+    app.dependency_overrides[get_db_session] = session_for_request
+    app.dependency_overrides[get_agent_runner] = lambda: lambda factory, case_id: None
+    try:
+        asyncio.run(scenario())
+    finally:
+        app.dependency_overrides.clear()
+    assert_fully_recovered(factory)
