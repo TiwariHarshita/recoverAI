@@ -1,0 +1,30 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: >-
+          pip install
+          fastapi==0.168.5 httpx==0.29.0 pydantic==2.14.4 pydantic-settings
+          pandas==3.1.2 numpy==2.5.5 scikit-learn==1.10.0 catboost==1.2.10
+          joblib==1.6.0 pytest==9.2.0
+          -r requirements-layer18.txt -r requirements-layer19.txt
+      - name: Run tests
+        run: PYTHONPATH=.:.. python -m pytest tests -q
