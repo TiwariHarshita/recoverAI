@@ -75,7 +75,7 @@ class RazorpaySettings:
             raise RazorpayConfigurationError("RAZORPAY_KEY_SECRET is required")
         if self.enforce_test_mode and not key_id.startswith("rzp_test_"):
             raise RazorpayConfigurationError(
-                "RecoverAI Layer 19 only permits Razorpay Test Mode keys (rzp_test_...)"
+                "RecoverAI only permits Razorpay Test Mode keys (rzp_test_...)"
             )
         if not base_url.startswith("https://") and base_url not in {
             "http://localhost",
@@ -143,6 +143,7 @@ class PaymentLinkRequest:
     notify_sms: bool = False
     notify_email: bool = False
     reminder_enable: bool = False
+    accept_partial: bool = False
     expire_by: int | None = None
     callback_url: str | None = None
     callback_method: str = "get"
@@ -187,6 +188,8 @@ class PaymentLinkRequest:
             },
             "reminder_enable": self.reminder_enable,
         }
+        if self.accept_partial:
+            payload["accept_partial"] = True
         if self.description:
             payload["description"] = self.description
         if self.reference_id:

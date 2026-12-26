@@ -6,32 +6,35 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from app.domain.actions import RecoveryAction
-from app.domain.enums import ActionStatus, RecoveryActionType, RecoveryCaseStatus
+from app.domain.customer import Customer
+from app.domain.enums import (
+    ActionStatus,
+    CommunicationChannel,
+    RecoveryActionType,
+    RecoveryCaseStatus,
+)
 from app.domain.recovery_case import RecoveryCase
 from app.integrations.razorpay import (
+    PaymentLinkCustomer,
     PaymentLinkRequest,
     RazorpayClient,
     RazorpayIntegrationError,
 )
+from app.services.messages import build_message
 
 if TYPE_CHECKING:
     from app.db.repositories import RecoveryActionRepository, RecoveryCaseRepository
 
 
-_IMPLEMENTED_ACTIONS = {
-    RecoveryActionType.CREATE_PAYMENT_LINK,
-    RecoveryActionType.DELAYED_RETRY,
-    RecoveryActionType.WAIT,
-    RecoveryActionType.ESCALATE_TO_HUMAN,
-    RecoveryActionType.STOP,
-}
-
-_DEFERRED_ACTIONS = {
+# Razorpay cannot charge a customer again without their approval, so every
+# action that asks for money becomes a fresh Payment Link.
+PAYMENT_LINK_ACTIONS = {
     RecoveryActionType.IMMEDIATE_RETRY,
+    RecoveryActionType.CREATE_PAYMENT_LINK,
     RecoveryActionType.REQUEST_NEW_PAYMENT_METHOD,
     RecoveryActionType.SEND_REMINDER,
-    RecoveryActionType.REQUEST_PROMISE_TO_PAY,
     RecoveryActionType.OFFER_PARTIAL_PAYMENT,
+    RecoveryActionType.REQUEST_PROMISE_TO_PAY,
 }
 
 _TERMINAL_ACTION_STATUSES = {
@@ -42,16 +45,11 @@ _TERMINAL_ACTION_STATUSES = {
 
 
 class RecoveryActionExecutor:
-    """Execute an already-selected recovery action.
+    """Carry out an action that was already selected and policy-checked.
 
-    Layer 18 deliberately does not diagnose, rank, re-check policy, approve,
-    orchestrate, audit, or interpret outcomes. It only translates a decision
-    made upstream into the supported execution-side effect/state transition.
-
-    In the current selector contract, a policy-allowed selected action can
-    remain ``PROPOSED`` while approval-gated actions are explicitly marked
-    ``REQUIRES_APPROVAL``. Therefore a ``PROPOSED`` action is executable only
-    when ``RecoveryCase.selected_action_id`` proves it was selected upstream.
+    This class does not diagnose, rank, approve or re-check policy. A
+    ``PROPOSED`` action runs only when ``RecoveryCase.selected_action_id``
+    proves it was chosen upstream.
     """
 
     def __init__(
@@ -61,25 +59,22 @@ class RecoveryActionExecutor:
         action_repository: RecoveryActionRepository,
         razorpay_client: RazorpayClient | None = None,
         clock: Callable[[], datetime] | None = None,
+        notify_customers: bool = False,
     ) -> None:
         self.case_repository = case_repository
         self.action_repository = action_repository
         self.razorpay_client = razorpay_client
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.notify_customers = notify_customers
 
     def execute(
         self,
         recovery_case: RecoveryCase,
         action: RecoveryAction,
+        *,
+        customer: Customer | None = None,
     ) -> RecoveryAction:
         self._validate_identity(recovery_case, action)
-
-        if action.action_type in _DEFERRED_ACTIONS:
-            raise ValueError(
-                f"{action.action_type.value} is intentionally deferred beyond canonical Layer 18."
-            )
-        if action.action_type not in _IMPLEMENTED_ACTIONS:
-            raise ValueError(f"Unsupported recovery action: {action.action_type.value}")
 
         if action.action_type == RecoveryActionType.DELAYED_RETRY:
             if action.status == ActionStatus.SCHEDULED:
@@ -89,8 +84,8 @@ class RecoveryActionExecutor:
 
         self._validate_execution_gate(recovery_case, action)
 
-        if action.action_type == RecoveryActionType.CREATE_PAYMENT_LINK:
-            return self._create_payment_link(recovery_case, action)
+        if action.action_type in PAYMENT_LINK_ACTIONS:
+            return self._create_payment_link(recovery_case, action, customer)
         if action.action_type == RecoveryActionType.DELAYED_RETRY:
             return self._schedule_delayed_retry(recovery_case, action)
         if action.action_type == RecoveryActionType.WAIT:
@@ -100,7 +95,32 @@ class RecoveryActionExecutor:
         if action.action_type == RecoveryActionType.STOP:
             return self._record_stop(recovery_case, action)
 
-        raise AssertionError("Layer 18 action dispatch is incomplete")
+        raise ValueError(f"Unsupported recovery action: {action.action_type.value}")
+
+    def execute_scheduled(
+        self,
+        recovery_case: RecoveryCase,
+        action: RecoveryAction,
+        *,
+        customer: Customer | None = None,
+    ) -> RecoveryAction:
+        """Run a scheduled action whose time has come."""
+        self._validate_identity(recovery_case, action)
+        if action.status == ActionStatus.EXECUTED:
+            return action
+        if action.status != ActionStatus.SCHEDULED or action.scheduled_for is None:
+            raise ValueError("Only a SCHEDULED RecoveryAction can be released.")
+        if self._now() < action.scheduled_for:
+            raise ValueError("RecoveryAction is not due yet.")
+
+        action.status = ActionStatus.APPROVED
+        self._validate_execution_gate(recovery_case, action)
+        if action.action_type in PAYMENT_LINK_ACTIONS | {RecoveryActionType.DELAYED_RETRY}:
+            return self._create_payment_link(recovery_case, action, customer)
+        return self.execute(recovery_case, action, customer=customer)
+
+    def cancel_payment_link(self, payment_link_id: str) -> None:
+        self._client().cancel_payment_link(payment_link_id)
 
     @staticmethod
     def _validate_identity(recovery_case: RecoveryCase, action: RecoveryAction) -> None:
@@ -124,7 +144,7 @@ class RecoveryActionExecutor:
             )
         if action.status == ActionStatus.SCHEDULED:
             raise ValueError(
-                "Scheduled actions are not executed by Layer 18 before orchestration releases them."
+                "Scheduled actions run through execute_scheduled() once they are due."
             )
         if action.status not in {ActionStatus.PROPOSED, ActionStatus.APPROVED}:
             raise ValueError(
@@ -141,7 +161,7 @@ class RecoveryActionExecutor:
     def _now(self) -> datetime:
         value = self.clock()
         if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("Layer 18 execution clock must return a timezone-aware datetime.")
+            raise ValueError("Execution clock must return a timezone-aware datetime.")
         return value
 
     @staticmethod
@@ -157,16 +177,31 @@ class RecoveryActionExecutor:
         self,
         recovery_case: RecoveryCase,
         action: RecoveryAction,
+        customer: Customer | None = None,
     ) -> PaymentLinkRequest:
-        amount = action.amount if action.amount is not None else recovery_case.amount_at_risk
+        # Never ask for more than is still owed.
+        amount = recovery_case.amount_at_risk - recovery_case.recovered_amount
+        if action.amount is not None:
+            amount = min(amount, action.amount)
+        email = customer.email if customer else None
+        phone = customer.phone if customer else None
+        may_notify = (
+            self.notify_customers and customer is not None and not customer.do_not_contact
+        )
         return PaymentLinkRequest(
             amount_subunits=self._amount_to_subunits(amount),
             currency=recovery_case.currency.upper(),
             description=f"RecoverAI recovery for case {recovery_case.id}",
             reference_id=action.id,
-            notify_sms=False,
-            notify_email=False,
+            customer=PaymentLinkCustomer(email=email, contact=phone) if may_notify else None,
+            notify_sms=bool(
+                may_notify and phone and action.channel == CommunicationChannel.SMS
+            ),
+            notify_email=bool(
+                may_notify and email and action.channel == CommunicationChannel.EMAIL
+            ),
             reminder_enable=False,
+            accept_partial=action.action_type == RecoveryActionType.OFFER_PARTIAL_PAYMENT,
             notes={
                 "recoverai_case_id": recovery_case.id,
                 "recoverai_action_id": action.id,
@@ -182,8 +217,9 @@ class RecoveryActionExecutor:
         self,
         recovery_case: RecoveryCase,
         action: RecoveryAction,
+        customer: Customer | None = None,
     ) -> RecoveryAction:
-        request = self._payment_link_request(recovery_case, action)
+        request = self._payment_link_request(recovery_case, action, customer)
         now = self._now()
 
         try:
@@ -211,6 +247,13 @@ class RecoveryActionExecutor:
             "razorpay_payment_link_id": payment_link_id,
             "razorpay_payment_link_short_url": payload.get("short_url"),
             "razorpay_payment_link_status": payload.get("status"),
+            "message": build_message(
+                action.action_type,
+                amount=Decimal(request.amount_subunits) / 100,
+                currency=request.currency,
+                link=str(payload.get("short_url") or ""),
+            ),
+            "customer_notified": request.notify_sms or request.notify_email,
         }
         recovery_case.status = RecoveryCaseStatus.ACTION_EXECUTED
         recovery_case.updated_at = now
@@ -224,7 +267,7 @@ class RecoveryActionExecutor:
     ) -> RecoveryAction:
         if action.scheduled_for is None:
             raise ValueError(
-                "DELAYED_RETRY requires scheduled_for to be decided before Layer 18."
+                "DELAYED_RETRY requires scheduled_for to be decided first."
             )
         if action.scheduled_for.tzinfo is None or action.scheduled_for.utcoffset() is None:
             raise ValueError("DELAYED_RETRY scheduled_for must be timezone-aware.")

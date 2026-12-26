@@ -422,6 +422,7 @@ REASON_RULES: dict[str, DiagnosisRule] = {
 
     # These aliases allow our simulator/normalized integrations to
     # describe an unusable mandate explicitly.
+    "mandate_failure": MANDATE_FAILURE_RULE,
     "mandate_cancelled": MANDATE_CANCELLED_RULE,
     "mandate_revoked": MANDATE_CANCELLED_RULE,
     "mandate_expired": MANDATE_CANCELLED_RULE,

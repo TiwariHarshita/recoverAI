@@ -67,6 +67,7 @@ def prepare_catboost_features(
     for column in CATEGORICAL_FEATURES:
         features[column] = (
             features[column]
+            .astype(object)
             .fillna(MISSING_CATEGORY_TOKEN)
             .astype(str)
         )

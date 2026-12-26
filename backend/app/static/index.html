@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RecoverAI</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><h1>RecoverAI</h1><span id="mode" class="mode" hidden></span></div>
+    <nav aria-label="Views">
+      <button type="button" data-view="cases" aria-current="page">Cases</button>
+      <button type="button" data-view="results">Results</button>
+    </nav>
+    <div id="clock" class="clock" hidden>
+      <span id="now"></span>
+      <button type="button" id="advance">Advance 1 day</button>
+      <button type="button" id="reset" class="quiet">Start again</button>
+    </div>
+  </header>
+
+  <p id="notice" class="notice" role="status" hidden></p>
+
+  <form id="keyform" class="keyform" hidden>
+    <label for="key">API key</label>
+    <input id="key" type="password" autocomplete="off" required>
+    <button type="submit">Open dashboard</button>
+  </form>
+
+  <main id="cases-view" hidden>
+    <section class="figures" id="figures" aria-label="Summary"></section>
+    <div class="work">
+      <section class="list" aria-label="Cases">
+        <div class="filters" id="filters" role="group" aria-label="Filter by status"></div>
+        <div id="rows"></div>
+      </section>
+      <section class="detail" id="detail" aria-live="polite" tabindex="-1"></section>
+    </div>
+  </main>
+
+  <main id="results-view" class="results" hidden></main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

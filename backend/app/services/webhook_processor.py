@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
@@ -12,6 +13,7 @@ from app.db.repositories import (
     AuditEventRepository,
     InvoiceRepository,
     PaymentRepository,
+    RecoveryActionRepository,
     RecoveryCaseRepository,
     SubscriptionRepository,
     WebhookEventRepository,
@@ -55,8 +57,10 @@ class RazorpayWebhookProcessor:
         session: Session,
         *,
         settings: RazorpayWebhookSettings | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.session = session
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.settings = settings or RazorpayWebhookSettings.from_env()
         self.webhooks = WebhookEventRepository(session)
         self.payments = PaymentRepository(session)
@@ -64,6 +68,8 @@ class RazorpayWebhookProcessor:
         self.invoices = InvoiceRepository(session)
         self.cases = RecoveryCaseRepository(session)
         self.audit = AuditEventRepository(session)
+        self.actions = RecoveryActionRepository(session)
+        self._audit_count = 0
 
     def process(
         self,
@@ -102,7 +108,7 @@ class RazorpayWebhookProcessor:
         case_id = self._process_normalized(normalized)
         receipt.processing_status = "processed" if case_id else "ignored"
         receipt.case_id = case_id
-        receipt.processed_at = datetime.now(timezone.utc)
+        receipt.processed_at = self.clock()
         self.session.flush()
 
         return WebhookProcessingResult(
@@ -123,6 +129,9 @@ class RazorpayWebhookProcessor:
         if event.invoice is not None:
             self.invoices.save(event.invoice)
 
+        if event_type in {"payment_link.paid", "payment_link.partially_paid"}:
+            return self._handle_payment_link(event)
+
         if event_type == "payment.failed" and event.payment is not None:
             return self._handle_payment_failed(event)
 
@@ -131,6 +140,8 @@ class RazorpayWebhookProcessor:
             if case is None:
                 return None
             self._recover_case(case, event.payment.amount, event_type)
+            if case.status == RecoveryCaseStatus.RECOVERED:
+                self._mark_link_paid(case, event)
             return case.id
 
         if event_type in {"subscription.pending", "subscription.halted"} and event.subscription is not None:
@@ -156,7 +167,7 @@ class RazorpayWebhookProcessor:
             baseline_paid = Decimal(str(case.metadata.get("provider_amount_paid_at_case_creation", "0")))
             provider_recovered = max(Decimal("0"), event.invoice.amount_paid - baseline_paid)
             case.recovered_amount = min(case.amount_at_risk, provider_recovered)
-            case.updated_at = datetime.now(timezone.utc)
+            case.updated_at = self.clock()
             self.cases.save(case)
             self._audit(
                 case.id,
@@ -182,6 +193,17 @@ class RazorpayWebhookProcessor:
         existing = self.cases.find_open_by_payment_id(payment.id)
         if existing is not None:
             return existing.id
+
+        # A failed try on one of our own links belongs to the case we already have.
+        linked = self.cases.get(str(payment_notes(payment).get("recoverai_case_id") or ""))
+        if linked is not None and linked.merchant_id == payment.merchant_id:
+            self._audit(
+                linked.id,
+                AuditEventType.PAYMENT_RECEIVED,
+                "The customer tried to pay, but the payment failed.",
+                {"payment_id": payment.id, "error_reason": payment.error_reason},
+            )
+            return linked.id
 
         case = RecoveryCase(
             merchant_id=payment.merchant_id,
@@ -215,6 +237,49 @@ class RazorpayWebhookProcessor:
         )
         return case.id
 
+    def _handle_payment_link(self, event: NormalizedRazorpayWebhook) -> str | None:
+        link = event.envelope.payload.get("payment_link")
+        entity = link.get("entity") if isinstance(link, dict) else None
+        if not isinstance(entity, dict):
+            return None
+        action = self.actions.get(str(entity.get("reference_id") or ""))
+        if action is None or action.metadata.get("razorpay_payment_link_id") != entity.get("id"):
+            return None
+        case = self.cases.get(action.case_id)
+        if case is None or case.merchant_id != event.envelope.account_id:
+            return None
+        if case.status == RecoveryCaseStatus.RECOVERED:
+            return case.id
+
+        paid = Decimal(int(entity.get("amount_paid") or 0)) / 100
+        fully_paid = event.envelope.event_type == "payment_link.paid"
+        action.metadata = {
+            **action.metadata,
+            "amount_paid": str(paid),
+            **({"link_closed": "paid"} if fully_paid else {}),
+        }
+        self.actions.save(action)
+
+        # Add up every link on the case, so a part payment is never counted twice.
+        total = sum(
+            (
+                Decimal(str(item.metadata.get("amount_paid", "0")))
+                for item in self.actions.list_for_case(case.id)
+            ),
+            Decimal("0"),
+        )
+        self._recover_case(case, total, event.envelope.event_type)
+        return case.id
+
+    def _mark_link_paid(self, case: RecoveryCase, event: NormalizedRazorpayWebhook) -> None:
+        """Razorpay also reports the payment behind a paid link, sometimes first."""
+        action = self.actions.get(
+            str(payment_notes(event.payment).get("recoverai_action_id") or "")
+        )
+        if action is not None and action.case_id == case.id:
+            action.metadata = {**action.metadata, "link_closed": "paid"}
+            self.actions.save(action)
+
     def _handle_subscription_failure(self, event: NormalizedRazorpayWebhook) -> str:
         subscription = event.subscription
         assert subscription is not None
@@ -222,7 +287,7 @@ class RazorpayWebhookProcessor:
         existing = self.cases.find_open_by_subscription_id(subscription.id)
         if existing is not None:
             existing.recovery_retry_count = max(existing.recovery_retry_count, subscription.retry_count)
-            existing.updated_at = datetime.now(timezone.utc)
+            existing.updated_at = self.clock()
             self.cases.save(existing)
             return existing.id
 
@@ -240,7 +305,10 @@ class RazorpayWebhookProcessor:
             error_code=event.payment.error_code if event.payment is not None else None,
             error_source=event.payment.error_source if event.payment is not None else None,
             error_step=event.payment.error_step if event.payment is not None else None,
-            error_reason=event.payment.error_reason if event.payment is not None else None,
+            # Razorpay sends no error with these events; the mandate is what failed.
+            error_reason=(
+                event.payment.error_reason if event.payment is not None else "mandate_failure"
+            ),
             error_description=event.payment.error_description if event.payment is not None else None,
             attempt_count=event.payment.attempt_number if event.payment is not None else 0,
             recovery_retry_count=subscription.retry_count,
@@ -263,7 +331,7 @@ class RazorpayWebhookProcessor:
         existing = self.cases.find_open_by_invoice_id(invoice.id)
         if existing is not None:
             existing.amount_at_risk = invoice.amount_due
-            existing.updated_at = datetime.now(timezone.utc)
+            existing.updated_at = self.clock()
             self.cases.save(existing)
             return existing.id
         return self._create_invoice_case(event).id
@@ -323,8 +391,8 @@ class RazorpayWebhookProcessor:
         case.recovered_amount = max(case.recovered_amount, recovered)
         if case.recovered_amount >= case.amount_at_risk:
             case.status = RecoveryCaseStatus.RECOVERED
-            case.closed_at = datetime.now(timezone.utc)
-        case.updated_at = datetime.now(timezone.utc)
+            case.closed_at = self.clock()
+        case.updated_at = self.clock()
         self.cases.save(case)
         self._audit(
             case.id,
@@ -347,6 +415,8 @@ class RazorpayWebhookProcessor:
         message: str,
         data: dict[str, Any],
     ) -> None:
+        # Events from one webhook share a clock reading, so keep them in order.
+        self._audit_count += 1
         self.audit.append(
             AuditEvent(
                 id=f"audit_{uuid4().hex}",
@@ -355,5 +425,6 @@ class RazorpayWebhookProcessor:
                 actor=AuditActor.RAZORPAY,
                 message=message,
                 data=data,
+                created_at=self.clock() + timedelta(microseconds=self._audit_count),
             )
         )

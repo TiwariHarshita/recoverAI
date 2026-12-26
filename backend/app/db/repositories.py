@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import (
@@ -132,6 +132,21 @@ class PaymentRepository:
         )
 
 
+    def list_for_customer(self, merchant_id: str, customer_id: str) -> list[PaymentRecord]:
+        return list(self.session.scalars(
+            select(PaymentRecord).where(
+                PaymentRecord.merchant_id == merchant_id,
+                PaymentRecord.customer_id == customer_id,
+            )
+        ))
+
+    def average_amount(self, merchant_id: str) -> Decimal | None:
+        value = self.session.scalar(
+            select(func.avg(PaymentRecord.amount)).where(PaymentRecord.merchant_id == merchant_id)
+        )
+        return None if value is None else Decimal(str(value))
+
+
 class SubscriptionRepository:
     def __init__(self, session: Session): self.session = session
 
@@ -221,6 +236,30 @@ class RecoveryCaseRepository:
             stmt = stmt.where(RecoveryCaseRecord.status == status.value)
         stmt = stmt.order_by(RecoveryCaseRecord.created_at.desc())
         return [self._to_domain(row) for row in self.session.scalars(stmt).all()]
+
+    def list_recent(
+        self,
+        *,
+        status: RecoveryCaseStatus | None = None,
+        limit: int | None = 100,
+    ) -> list[RecoveryCase]:
+        stmt = select(RecoveryCaseRecord)
+        if status is not None:
+            stmt = stmt.where(RecoveryCaseRecord.status == status.value)
+        stmt = stmt.order_by(RecoveryCaseRecord.updated_at.desc(), RecoveryCaseRecord.id)
+        if limit is not None:
+            stmt = stmt.limit(limit)
+        return [self._to_domain(row) for row in self.session.scalars(stmt).all()]
+
+    def lock(self, case_id: str) -> RecoveryCase | None:
+        """Take the row for this transaction, or None if another worker has it."""
+        row = self.session.scalar(
+            select(RecoveryCaseRecord)
+            .where(RecoveryCaseRecord.id == case_id)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        )
+        return None if row is None else self._to_domain(row)
 
     def find_open_by_payment_id(self, payment_id: str) -> RecoveryCase | None:
         stmt = (
