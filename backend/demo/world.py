@@ -105,7 +105,7 @@ class DemoWorld:
         behaviour: CustomerBehaviour = STEADY,
         settings: AgentSettings | None = None,
         service_class: type[RecoveryService] = RecoveryService,
-        tick_minutes: int = 15,
+        tick_minutes: int = 60,
     ) -> None:
         self.case_count = cases
         self.seed = seed
