@@ -128,7 +128,7 @@ nav button[aria-current], nav button[aria-current]:hover { background: var(--ink
 .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 20px; margin: 0 0 8px; padding: 0; list-style: none; font-size: 14px; }
 .rules li { display: grid; grid-template-columns: 72px 1fr; gap: 10px; align-items: start; }
 .verdict { text-align: center; font-size: 13px; font-weight: 600; background: var(--mint); border: 1.5px solid var(--ink); }
-.verdict.is-blocked { background: var(--orange); }
+.verdict.is-blocked, .verdict.is-review { background: var(--orange); }
 .verdict.is-wait, .verdict.is-approval { background: var(--yellow); }
 .steps { margin: 0; padding: 0; list-style: none; }
 .steps li { display: grid; grid-template-columns: 128px 1fr; gap: 14px; padding: 9px 12px; border: 1px solid var(--ink); border-bottom-width: 0; }

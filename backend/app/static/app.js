@@ -223,6 +223,12 @@ function planSteps(plan) {
 /* What each recorded rule check means, for each way it can turn out. */
 const RULES = {
   do_not_contact: { ok: () => "Customer can be contacted", blocked: () => "Customer asked not to be contacted" },
+  risk: { ok: () => "No fraud warning", review: () => "A risk check failed, so a person must review this first" },
+  original_payment: {
+    ok: () => "Original payment still unpaid when the link was made",
+    blocked: () => "The original payment went through, so nobody was asked to pay again",
+    review: () => "The original payment changed in Razorpay, so a person must check it",
+  },
   dispute: { ok: () => "No open dispute", blocked: () => "The customer has an open dispute" },
   message_limit: {
     ok: (item) => `${item.used} of ${item.limit} messages used in ${item.days} days`,
@@ -237,7 +243,15 @@ const RULES = {
     approval: (item, currency) => `Over ${money(item.limit, currency)}, a person must approve`,
   },
 };
-const RESULT = { ok: "Passed", blocked: "Stopped", wait: "Wait", approval: "Ask" };
+const RESULT = { ok: "Passed", blocked: "Stopped", wait: "Wait", approval: "Ask", review: "Review" };
+
+/* What Razorpay last said about the payment that first failed. */
+function originalPayment(audit) {
+  const last = audit.filter((event) => event.data && event.data.original_payment).at(-1);
+  if (!last) return [];
+  const result = { failed: "ok", captured: last.type === "case_escalated" ? "review" : "blocked" };
+  return [{ rule: "original_payment", result: result[last.data.original_payment] || "review" }];
+}
 
 function ruleList(checks, currency) {
   return h("ul", { class: "rules" }, checks.filter((item) => RULES[item.rule]).map((item) =>
@@ -260,6 +274,7 @@ function timeline(item) {
       text = "The agent planned again.";
     } else if (event.type === "payment_received") {
       text = `${money(event.data.recovered_amount || item.recovered_amount, item.currency, 2)} paid.`;
+      if (event.data.original_payment) text += " The original payment went through after all.";
     } else if (event.type === "action_executed") {
       const action = item.actions.find((one) => one.id === event.data.action_id);
       text = text.replace(/^(.*): done\.$/, "Done: $1.");
@@ -326,7 +341,7 @@ function renderDetail(item) {
 
   if (checked) {
     const blocked = checked.data.blocked || [];
-    parts.push(h("h4", {}, "Rules checked"), ruleList(checked.data.checks, item.currency),
+    parts.push(h("h4", {}, "Rules checked"), ruleList([...checked.data.checks, ...originalPayment(item.audit)], item.currency),
       blocked.length ? h("p", { class: "muted" },
         `Not allowed: ${blocked.map((rule) => words(rule.action).toLowerCase()).join(", ")}.`) : null);
   }
