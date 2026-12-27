@@ -94,8 +94,16 @@ def test_demo_can_open_a_few_days_in(tmp_path, monkeypatch) -> None:
         with TestClient(app) as client:
             assert client.get("/api/status").json()["clock"]["day"] == 3
             assert float(client.get("/api/summary").json()["recovered_amount"]) > 0
-            client.post("/api/demo/advance")
-            assert client.post("/api/demo/reset").json()["day"] == 3
+            opening = [client.get(path).json() for path in ("/api/summary", "/api/cases?limit=500")]
+
+            for _ in range(2):  # Going back has to work more than once.
+                client.post("/api/demo/advance?hours=72")
+                assert client.get("/api/summary").json() != opening[0]
+                assert client.post("/api/demo/reset").json()["day"] == 3
+                again = [
+                    client.get(path).json() for path in ("/api/summary", "/api/cases?limit=500")
+                ]
+                assert again == opening
     finally:
         app.dependency_overrides.clear()
         if hasattr(app.state, "demo"):

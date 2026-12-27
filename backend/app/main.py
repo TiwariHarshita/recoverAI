@@ -25,7 +25,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         from demo.world import DemoWorld
 
         demo = DemoWorld(start_day=demo_start_day())
-        demo.advance(24 * demo.start_day)
+        demo.open()
         app.state.demo = demo
 
         async def demo_session():

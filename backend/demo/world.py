@@ -7,6 +7,7 @@ Only the merchants, customers, clock and Razorpay itself are simulated.
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import hmac
 import heapq
@@ -20,6 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import AgentSettings
 from app.db.database import (
+    Base,
     build_engine,
     build_session_factory,
     create_schema,
@@ -55,6 +57,10 @@ from simulator.customers import generate_synthetic_population
 from simulator.environment import RecoveryEnvironment
 
 
+# Everything about the demo that changes as its clock moves, apart from the database.
+CHANGING = (
+    "razorpay", "environment", "pending", "simulated", "opted_out", "events", "customers", "now",
+)
 WEBHOOK_SECRET = "demo-only-webhook-secret"
 CONTACTS = MerchantPolicyEngine.CUSTOMER_CONTACT_ACTIONS
 
@@ -122,6 +128,7 @@ class DemoWorld:
         self.tick = timedelta(minutes=tick_minutes)
         self.model = probability_model
         self.start_day = start_day
+        self.opening: tuple[dict[str, Any], dict[str, list[dict[str, Any]]]] | None = None
         self.reset()
 
     # -- setup ---------------------------------------------------------
@@ -202,11 +209,32 @@ class DemoWorld:
             clock=lambda: self.now,
         )
 
-    def restart(self) -> None:
-        """Go back to the first day, or to the day this demo opens on."""
+    def open(self) -> None:
+        """Play up to the day this demo opens on, and keep a copy to go back to."""
         with self.lock:
-            self.reset()
             self.advance(24 * self.start_day)
+            with self.engine.connect() as connection:
+                rows = {
+                    table.name: [dict(row) for row in connection.execute(table.select()).mappings()]
+                    for table in Base.metadata.sorted_tables
+                }
+            state = copy.deepcopy({name: getattr(self, name) for name in CHANGING})
+            self.opening = state, rows
+
+    def restart(self) -> None:
+        """Go back to how the demo opened. Replaying those days is slow on a small server."""
+        with self.lock:
+            if self.opening is None:
+                raise RuntimeError("Open the demo before restarting it.")
+            state, rows = self.opening
+            with self.engine.begin() as connection:
+                for table in reversed(Base.metadata.sorted_tables):
+                    connection.execute(table.delete())
+                for table in Base.metadata.sorted_tables:
+                    if rows[table.name]:
+                        connection.execute(table.insert(), rows[table.name])
+            for name, value in copy.deepcopy(state).items():
+                setattr(self, name, value)
 
     def advance(self, hours: int, *, auto_approve: bool = False) -> None:
         """Move the clock in small steps, delivering payments as they happen."""
