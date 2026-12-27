@@ -7,7 +7,6 @@
   --yellow: #f8c430;
   --yellow-light: #fbd971;
   --pink: #f9c5ff;
-  --blue: #5ec3ff;
   --orange: #ff9f78;
   --line: 2px solid var(--ink);
   --shadow: 4px 4px 0 var(--ink);
@@ -16,10 +15,10 @@
 }
 * { box-sizing: border-box; }
 body {
-  margin: 0; min-height: 100vh; padding: 28px; color: var(--ink);
+  margin: 0; min-height: 100vh; color: var(--ink);
   font: 15px/1.5 "IBM Plex Sans", "Avenir Next", "Segoe UI", system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
-  background: linear-gradient(120deg, var(--blue) 0 38%, #f8d8b2 38% 56%, var(--orange) 56% 76%, #ffbecb 76%) fixed;
+  background: var(--mint);
 }
 [hidden] { display: none !important; }
 h1, h2, h3, h4, p { margin: 0; }
@@ -39,11 +38,8 @@ button.primary:hover { background: #3a3a3a; }
 .card { background: var(--paper); border: var(--line); box-shadow: var(--shadow); }
 
 /* Frame */
-.app {
-  display: grid; grid-template-columns: 216px minmax(0, 1fr); max-width: 1480px; margin: 0 auto;
-  min-height: calc(100vh - 56px); background: var(--mint); border: var(--line); box-shadow: 6px 6px 0 var(--ink);
-}
-.side { position: sticky; top: 0; align-self: start; display: flex; flex-direction: column; gap: 32px; height: calc(100vh - 56px); padding: 24px 16px; overflow-y: auto; }
+.app { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 100vh; }
+.side { position: sticky; top: 0; align-self: start; display: flex; flex-direction: column; gap: 32px; height: 100vh; padding: 24px 16px; overflow-y: auto; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; }
 .logo { display: grid; place-items: center; width: 32px; height: 32px; background: var(--paper); border: var(--line); box-shadow: 2px 2px 0 var(--ink); }
 nav { display: grid; gap: 6px; }
@@ -53,7 +49,7 @@ nav button[aria-current], nav button[aria-current]:hover { background: var(--ink
 .count { margin-left: auto; min-width: 24px; padding: 0 6px; text-align: center; background: var(--yellow); color: var(--ink); border: var(--line); font-size: 13px; }
 .clock { display: grid; gap: 8px; margin-top: auto; font-size: 14px; }
 #now { white-space: pre-line; font-family: var(--mono); font-weight: 700; }
-.page { min-width: 0; margin: 14px 14px 14px 0; padding: 26px 30px 40px; background: var(--cream); border: var(--line); }
+.page { min-width: 0; margin: 18px 24px 24px 0; padding: 26px 30px 40px; background: var(--cream); border: var(--line); box-shadow: 6px 6px 0 var(--ink); }
 .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; margin-bottom: 24px; }
 .top h2 { font-size: 34px; }
 #search { display: flex; align-items: center; gap: 8px; flex: 0 1 340px; padding: 0 10px; background: var(--paper); border: var(--line); }
@@ -156,15 +152,14 @@ blockquote { margin: 8px 0 0; padding: 10px 14px; background: var(--cream); bord
   #rows { max-height: 360px; }
 }
 @media (max-width: 860px) {
-  body { padding: 0; }
-  .app { display: block; border: 0; box-shadow: none; }
+  .app { display: block; }
   .side { position: static; height: auto; gap: 14px; padding: 14px 16px; }
   nav { grid-template-columns: repeat(4, 1fr); }
   nav button { justify-content: center; padding: 6px 4px; font-size: 14px; }
   nav svg { display: none; }
   .count { margin: 0; }
   .clock { grid-template-columns: 1fr 1fr; margin: 0; }
-  .page { margin: 0; padding: 20px 16px 36px; border-width: 2px 0 0; }
+  .page { margin: 0; padding: 20px 16px 36px; border-width: 2px 0 0; box-shadow: none; }
 }
 @media (max-width: 560px) {
   nav button { gap: 4px; font-size: 13px; }
