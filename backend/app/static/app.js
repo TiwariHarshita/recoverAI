@@ -226,7 +226,7 @@ const RULES = {
   risk: { ok: () => "No fraud warning", review: () => "A risk check failed, so a person must review this first" },
   original_payment: {
     ok: () => "Original payment still unpaid when the link was made",
-    blocked: () => "The original payment went through, so nobody was asked to pay again",
+    blocked: () => "The original payment went through, so the agent stopped asking",
     review: () => "The original payment changed in Razorpay, so a person must check it",
   },
   dispute: { ok: () => "No open dispute", blocked: () => "The customer has an open dispute" },

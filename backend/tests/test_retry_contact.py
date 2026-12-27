@@ -405,3 +405,41 @@ def test_an_unseen_link_is_cancelled_when_the_case_is_stopped(start_agent) -> No
 
     assert agent.case.status == RecoveryCaseStatus.STOPPED
     assert agent.razorpay.cancelled == ["plink_1"]
+
+
+def test_paying_twice_is_checked_by_a_person(start_agent) -> None:
+    agent = start_agent(DAY)
+    case = agent.case
+    case.recovered_amount = Decimal("1000")
+    RecoveryCaseRepository(agent.session).save(case)
+    agent.razorpay.payment = {"status": "captured"}
+    agent.now += timedelta(hours=24)
+    agent.service.step("rc_retry")
+
+    assert agent.razorpay.requests == []
+    assert agent.case.status == RecoveryCaseStatus.ESCALATED
+
+
+@pytest.mark.parametrize(
+    ("amount", "days_later", "status"),
+    [
+        ("5000", 0, RecoveryCaseStatus.ACTION_SCHEDULED),
+        ("30000", 0, RecoveryCaseStatus.WAITING_APPROVAL),
+        ("5000", 60, RecoveryCaseStatus.ACTION_SCHEDULED),  # The recovery window is over.
+    ],
+)
+def test_fraud_warning_comes_before_any_other_reason(
+    start_agent, amount, days_later, status
+) -> None:
+    agent = start_agent(DAY, amount=amount)
+    case = agent.case
+    assert case.status == status
+    case.metadata = {**case.metadata, "risk_flagged": True}
+    RecoveryCaseRepository(agent.session).save(case)
+
+    agent.now += timedelta(days=days_later)
+    assert agent.service.step("rc_retry")
+
+    assert agent.case.status == RecoveryCaseStatus.ESCALATED
+    assert "risk check" in agent.action.reason
+    assert agent.razorpay.requests == []

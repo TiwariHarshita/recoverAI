@@ -141,7 +141,9 @@ class RecoveryService:
         case = self.cases.lock(case_id)
         if case is None or case.status in CLOSED or not self._is_due(case, self.clock()):
             return False
-        if case.status == RecoveryCaseStatus.ACTION_SCHEDULED:
+        if self._must_review(case):
+            self._hand_over_for_review(case)
+        elif case.status == RecoveryCaseStatus.ACTION_SCHEDULED:
             self._release(case)
         elif case.status == RecoveryCaseStatus.PLANNED and self._selected(case):
             # The server stopped mid-step. Reuse the same action, because its id
@@ -204,7 +206,7 @@ class RecoveryService:
     def _plan(self, case: RecoveryCase) -> RecoveryCase:
         history = self.actions.list_for_case(case.id)
         reason = self._stopping_reason(case, history)
-        if reason:
+        if reason and not self._must_review(case):
             return self._close_out(case, reason)
 
         first_look = case.status == RecoveryCaseStatus.OPEN or not history
@@ -221,7 +223,7 @@ class RecoveryService:
                 },
             )
 
-        if self.policy_engine.needs_risk_review(case):
+        if self._must_review(case):
             return self._hand_over_for_review(case)
 
         customer = self.context.ensure_customer(case)
@@ -299,6 +301,9 @@ class RecoveryService:
         if case.status != RecoveryCaseStatus.PLANNED or case.selected_action_id != action.id:
             return case
         return self._execute(case, action)
+
+    def _must_review(self, case: RecoveryCase) -> bool:
+        return self._remaining(case) > 0 and self.policy_engine.needs_risk_review(case)
 
     def _hand_over_for_review(self, case: RecoveryCase) -> RecoveryCase:
         """Possible fraud always goes to a person, whatever the amount."""
@@ -482,7 +487,9 @@ class RecoveryService:
         self._cancel_pending_action(case)
         paid = Decimal(int(payment.get("amount") or 0)) / 100
         refunded = int(payment.get("amount_refunded") or 0) > 0
-        if status == "captured" and not refunded and paid >= case.amount_at_risk:
+        # If they also paid part of it through our link, they have now paid too much.
+        clean = not refunded and not case.recovered_amount and paid >= case.amount_at_risk
+        if status == "captured" and clean:
             self._original_payment_succeeded(case)
         elif status == "authorized":
             self._escalate(
@@ -508,7 +515,7 @@ class RecoveryService:
         data = {"recovered_amount": str(case.recovered_amount), "original_payment": "captured"}
         for event, message in (
             (AuditEventType.PAYMENT_RECEIVED, "The original payment went through after all."),
-            (AuditEventType.CASE_RECOVERED, "Nobody was asked to pay again."),
+            (AuditEventType.CASE_RECOVERED, "The agent stopped asking for money."),
         ):
             self._audit(case, event, AuditActor.RAZORPAY, message, data)
 
@@ -672,12 +679,12 @@ class RecoveryService:
             return True
         if case.status == RecoveryCaseStatus.PLANNED:
             return case.updated_at + INTERRUPTED_AFTER <= now
+        if self._must_review(case):
+            return True  # Possible fraud should not wait for the next planned step.
         action = self._selected(case)
         if case.status == RecoveryCaseStatus.ACTION_SCHEDULED:
             return action is None or action.scheduled_for is None or action.scheduled_for <= now
         if case.status in AWAITING_PAYMENT:
-            if self.policy_engine.needs_risk_review(case):
-                return True  # Possible fraud should not wait for the next follow-up.
             started = (action.executed_at if action else None) or case.updated_at
             waiting = action is not None and action.action_type == RecoveryActionType.WAIT
             hours = self.settings.wait_hours if waiting else self.settings.follow_up_hours
