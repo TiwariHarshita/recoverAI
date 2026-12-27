@@ -456,6 +456,16 @@ class RecoveryEnvironment:
         )
         return draw < self.behaviour.opt_out_chance(contacts, now)
 
+    def share_paid_within(
+        self, customer_id: str, action_type: RecoveryActionType, hours: float
+    ) -> float:
+        """Of the payments this action will bring in, the share that arrives in time."""
+        minimum, maximum = ACTION_RECOVERY_DELAY_HOURS[action_type]
+        if maximum <= minimum:
+            return 1.0
+        usual_hours = hours / self.behaviour.delay_multiplier(customer_id)
+        return min(1.0, max(0.0, (usual_hours - minimum) / (maximum - minimum)))
+
     # ========================================================
     # AMOUNT ADJUSTMENT
     # ========================================================

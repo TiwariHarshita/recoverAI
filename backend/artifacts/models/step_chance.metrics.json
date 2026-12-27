@@ -1,0 +1,100 @@
+{
+  "simulated": true,
+  "trained_on": {
+    "customers": "typical",
+    "cases": 20000,
+    "steps": 40437
+  },
+  "tested_on": {
+    "steady": {
+      "steps": 11831
+    },
+    "typical": {
+      "steps": 12092
+    },
+    "harsh": {
+      "steps": 12217
+    }
+  },
+  "results": {
+    "steady": {
+      "today": {
+        "roc_auc": 0.6624,
+        "log_loss": 0.6275,
+        "brier": 0.22,
+        "calibration_error": 0.1879,
+        "gap_to_true_chance": 0.2039,
+        "gap_to_true_chance_after_step_1": 0.209
+      },
+      "catboost": {
+        "roc_auc": 0.799,
+        "log_loss": 0.4676,
+        "brier": 0.1567,
+        "calibration_error": 0.0368,
+        "gap_to_true_chance": 0.0531,
+        "gap_to_true_chance_after_step_1": 0.0653
+      },
+      "logistic": {
+        "roc_auc": 0.7751,
+        "log_loss": 0.4939,
+        "brier": 0.1652,
+        "calibration_error": 0.048,
+        "gap_to_true_chance": 0.0937,
+        "gap_to_true_chance_after_step_1": 0.0974
+      }
+    },
+    "typical": {
+      "today": {
+        "roc_auc": 0.6568,
+        "log_loss": 0.6277,
+        "brier": 0.2202,
+        "calibration_error": 0.2293,
+        "gap_to_true_chance": 0.2387,
+        "gap_to_true_chance_after_step_1": 0.259
+      },
+      "catboost": {
+        "roc_auc": 0.8044,
+        "log_loss": 0.4258,
+        "brier": 0.1396,
+        "calibration_error": 0.008,
+        "gap_to_true_chance": 0.0459,
+        "gap_to_true_chance_after_step_1": 0.0434
+      },
+      "logistic": {
+        "roc_auc": 0.7827,
+        "log_loss": 0.4465,
+        "brier": 0.1459,
+        "calibration_error": 0.0268,
+        "gap_to_true_chance": 0.0793,
+        "gap_to_true_chance_after_step_1": 0.0725
+      }
+    },
+    "harsh": {
+      "today": {
+        "roc_auc": 0.6513,
+        "log_loss": 0.628,
+        "brier": 0.2205,
+        "calibration_error": 0.2603,
+        "gap_to_true_chance": 0.2701,
+        "gap_to_true_chance_after_step_1": 0.3049
+      },
+      "catboost": {
+        "roc_auc": 0.8104,
+        "log_loss": 0.3955,
+        "brier": 0.1274,
+        "calibration_error": 0.0353,
+        "gap_to_true_chance": 0.062,
+        "gap_to_true_chance_after_step_1": 0.0657
+      },
+      "logistic": {
+        "roc_auc": 0.7866,
+        "log_loss": 0.4145,
+        "brier": 0.1328,
+        "calibration_error": 0.0381,
+        "gap_to_true_chance": 0.0862,
+        "gap_to_true_chance_after_step_1": 0.0829
+      }
+    }
+  },
+  "chosen": "catboost"
+}
