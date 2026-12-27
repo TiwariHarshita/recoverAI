@@ -472,6 +472,12 @@ BUSINESS_SOURCES = {
 # ============================================================
 
 
+def reason_class(error_reason: str | None) -> FailureClass | None:
+    """What one of Razorpay's exact error reasons means, if it is a known one."""
+    rule = REASON_RULES.get(normalize_token(error_reason))
+    return rule.failure_class if rule else None
+
+
 def build_result(
     rule: DiagnosisRule,
     certainty: DiagnosisCertainty,

@@ -6,6 +6,7 @@ from app.domain.actions import RecoveryAction
 from app.domain.enums import (
     ActionStatus,
     CommunicationChannel,
+    FailureClass,
     PolicyDecision,
     RecoveryActionType,
     RecoveryCaseStatus,
@@ -121,6 +122,23 @@ class MerchantPolicyEngine:
                 (
                     "Recovery action is blocked while an "
                     "active dispute exists."
+                ),
+            )
+
+        # =====================================================
+        # Possible fraud: only a person may contact the customer
+        # =====================================================
+
+        if (
+            self.needs_risk_review(recovery_case)
+            and action.action_type in self.CUSTOMER_CONTACT_ACTIONS
+        ):
+            return self._blocked(
+                action,
+                PolicyReason.RISK_REVIEW,
+                (
+                    "A payment failed a risk check, so a person "
+                    "must review the case first."
                 ),
             )
 
@@ -406,6 +424,7 @@ class MerchantPolicyEngine:
 
         return [
             check("do_not_contact", context.customer_do_not_contact),
+            check("risk", self.needs_risk_review(recovery_case), "review"),
             check("dispute", context.dispute_active),
             check(
                 "message_limit",
@@ -528,6 +547,14 @@ class MerchantPolicyEngine:
             recovery_case.amount_at_risk > 0
             and recovery_case.recovered_amount
             >= recovery_case.amount_at_risk
+        )
+
+    @staticmethod
+    def needs_risk_review(recovery_case: RecoveryCase) -> bool:
+        """The original payment, or a later try on our link, failed a risk check."""
+        return (
+            recovery_case.failure_class == FailureClass.RISK_DECLINE
+            or bool(recovery_case.metadata.get("risk_flagged"))
         )
 
     # =========================================================

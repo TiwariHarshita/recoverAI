@@ -36,7 +36,7 @@ from app.integrations.razorpay_webhooks import (
     payment_notes,
     verify_razorpay_webhook_signature,
 )
-from app.services.diagnosis import apply_diagnosis
+from app.services.diagnosis import apply_diagnosis, reason_class
 
 
 @dataclass(frozen=True)
@@ -187,6 +187,10 @@ class RazorpayWebhookProcessor:
         # A failed try on one of our own links belongs to the case we already have.
         linked = self.cases.get(str(payment_notes(payment).get("recoverai_case_id") or ""))
         if linked is not None and linked.merchant_id == payment.merchant_id:
+            if reason_class(payment.error_reason) == FailureClass.RISK_DECLINE:
+                linked = self.cases.lock(linked.id, wait=True) or linked
+                linked.metadata = {**linked.metadata, "risk_flagged": True}
+                self.cases.save(linked)
             self._audit(
                 linked.id,
                 AuditEventType.PAYMENT_RECEIVED,

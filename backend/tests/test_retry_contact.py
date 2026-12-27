@@ -42,14 +42,16 @@ NIGHT = datetime(2026, 8, 24, 17, 30, tzinfo=timezone.utc)  # 23:00 in India
 RETRIES = [RecoveryActionType.IMMEDIATE_RETRY, RecoveryActionType.DELAYED_RETRY]
 
 
-def make_case(now: datetime, amount: str = "5000") -> RecoveryCase:
+def make_case(
+    now: datetime, amount: str = "5000", reason: str = "insufficient_funds"
+) -> RecoveryCase:
     return RecoveryCase(
         id="rc_retry",
         merchant_id="merchant_test",
         customer_id="cust_test",
         case_type=CaseType.PAYMENT_FAILURE,
         amount_at_risk=Decimal(amount),
-        error_reason="insufficient_funds",
+        error_reason=reason,
         created_at=now,
         updated_at=now,
     )
@@ -130,6 +132,11 @@ class OnlyDelayedRetryWorks:
 class FakeRazorpay:
     def __init__(self) -> None:
         self.requests = []
+        self.cancelled = []
+
+    def cancel_payment_link(self, payment_link_id):
+        self.cancelled.append(payment_link_id)
+        return {"id": payment_link_id, "status": "cancelled"}
 
     def create_payment_link(self, request):
         self.requests.append(request)
@@ -138,7 +145,14 @@ class FakeRazorpay:
 
 class Agent:
     def __init__(
-        self, session, now: datetime, *, decisions: str, amount: str, do_not_contact: bool
+        self,
+        session,
+        now: datetime,
+        *,
+        decisions: str,
+        amount: str,
+        do_not_contact: bool,
+        reason: str,
     ) -> None:
         self.session, self.now, self.razorpay = session, now, FakeRazorpay()
         CustomerRepository(session).save(
@@ -151,7 +165,7 @@ class Agent:
                 do_not_contact=do_not_contact,
             )
         )
-        RecoveryCaseRepository(session).save(make_case(now, amount))
+        RecoveryCaseRepository(session).save(make_case(now, amount, reason))
         session.commit()
         self.service = RecoveryService(
             session,
@@ -176,13 +190,16 @@ def start_agent(request):
     create_schema(engine)
     session = build_session_factory(engine)()
 
-    def start(now, *, amount="5000", do_not_contact=False) -> Agent:
+    def start(
+        now, *, amount="5000", do_not_contact=False, reason="insufficient_funds"
+    ) -> Agent:
         agent = Agent(
             session,
             now,
             decisions=request.param,
             amount=amount,
             do_not_contact=do_not_contact,
+            reason=reason,
         )
         agent.service.start("rc_retry")
         return agent
@@ -245,3 +262,30 @@ def test_do_not_contact_customer_is_never_sent_a_retry(start_agent) -> None:
 
     assert agent.razorpay.requests == []
     assert agent.case.status == RecoveryCaseStatus.ESCALATED
+
+
+@pytest.mark.parametrize("amount", ["500", "5000", "90000"])
+def test_possible_fraud_goes_to_a_person_without_contacting_the_customer(
+    start_agent, amount
+) -> None:
+    agent = start_agent(DAY, amount=amount, reason="payment_risk_check_failed")
+
+    assert agent.case.status == RecoveryCaseStatus.ESCALATED
+    assert agent.razorpay.requests == []
+
+
+def test_fraud_warning_on_our_own_link_stops_further_contact(start_agent) -> None:
+    agent = start_agent(DAY)
+    agent.now += timedelta(hours=24)
+    agent.service.step("rc_retry")
+    assert len(agent.razorpay.requests) == 1
+
+    case = agent.case
+    case.metadata = {**case.metadata, "risk_flagged": True}
+    RecoveryCaseRepository(agent.session).save(case)
+
+    # The next follow-up is days away, but this cannot wait.
+    assert agent.service.step("rc_retry")
+    assert agent.case.status == RecoveryCaseStatus.ESCALATED
+    assert agent.razorpay.cancelled == ["plink_1"]
+    assert len(agent.razorpay.requests) == 1

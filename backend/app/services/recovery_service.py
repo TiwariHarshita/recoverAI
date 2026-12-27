@@ -219,6 +219,9 @@ class RecoveryService:
                 },
             )
 
+        if self.policy_engine.needs_risk_review(case):
+            return self._hand_over_for_review(case)
+
         customer = self.context.ensure_customer(case)
         tried = {action.action_type for action in history if self._counts_as_tried(action)}
         candidates = [
@@ -294,6 +297,22 @@ class RecoveryService:
         if case.status != RecoveryCaseStatus.PLANNED or case.selected_action_id != action.id:
             return case
         return self._execute(case, action)
+
+    def _hand_over_for_review(self, case: RecoveryCase) -> RecoveryCase:
+        """Possible fraud always goes to a person, whatever the amount."""
+        self._cancel_pending_action(case)
+        self._record_rules(case, [], "A risk check failed, so the agent may not contact the customer.")
+        action = RecoveryAction(
+            case_id=case.id,
+            action_type=RecoveryActionType.ESCALATE_TO_HUMAN,
+            reason="A payment failed a risk check. Review it before contacting the customer.",
+            created_at=self.clock(),
+        )
+        case.selected_action_id = action.id
+        case.status = RecoveryCaseStatus.PLANNED
+        self._save(case)
+        self.actions.save(action)
+        return self._run(case, action, self.executor.execute)
 
     def _decide(
         self,
@@ -423,7 +442,9 @@ class RecoveryService:
             case,
             event,
             AuditActor.SYSTEM,
-            f"{_label(action)}: done.",
+            f"Handed to a person. {action.reason or ''}".strip()
+            if event == AuditEventType.CASE_ESCALATED
+            else f"{_label(action)}: done.",
             {
                 "action_id": action.id,
                 "payment_link_id": action.metadata.get("razorpay_payment_link_id"),
@@ -494,8 +515,10 @@ class RecoveryService:
 
     def _close_out(self, case: RecoveryCase, reason: str) -> RecoveryCase:
         self._cancel_pending_action(case)
-        disputed = bool(case.metadata.get("dispute_active"))
-        if disputed or self._remaining(case) >= self.settings.escalation_minimum:
+        needs_a_person = bool(
+            case.metadata.get("dispute_active")
+        ) or self.policy_engine.needs_risk_review(case)
+        if needs_a_person or self._remaining(case) >= self.settings.escalation_minimum:
             return self._escalate(case, reason)
         return self._stop(case, reason, AuditActor.SYSTEM)
 
@@ -586,6 +609,8 @@ class RecoveryService:
         if case.status == RecoveryCaseStatus.ACTION_SCHEDULED:
             return action is None or action.scheduled_for is None or action.scheduled_for <= now
         if case.status in AWAITING_PAYMENT:
+            if self.policy_engine.needs_risk_review(case):
+                return True  # Possible fraud should not wait for the next follow-up.
             started = (action.executed_at if action else None) or case.updated_at
             waiting = action is not None and action.action_type == RecoveryActionType.WAIT
             hours = self.settings.wait_hours if waiting else self.settings.follow_up_hours
@@ -626,15 +651,7 @@ class RecoveryService:
             self._model = load_step_model() if planning else load_default_model()
         return self._model
 
-    def _record_decision(self, case: RecoveryCase, result: ActionSelectionResult) -> None:
-        blocked = [
-            {
-                "action": item.action_type.value,
-                "reason": item.policy_reason,
-                "explanation": item.policy_explanation,
-            }
-            for item in result.excluded_actions
-        ]
+    def _record_rules(self, case: RecoveryCase, blocked: list[dict], message: str) -> None:
         checks = self.policy_engine.rule_checks(
             case,
             self.context.merchant_policy(case.merchant_id),
@@ -646,8 +663,23 @@ class RecoveryService:
             case,
             AuditEventType.POLICY_CHECKED,
             AuditActor.POLICY_ENGINE,
-            f"Merchant policy allowed {len(result.scored_actions)} and blocked {len(blocked)}.",
+            message,
             {"blocked": blocked, "checks": checks},
+        )
+
+    def _record_decision(self, case: RecoveryCase, result: ActionSelectionResult) -> None:
+        blocked = [
+            {
+                "action": item.action_type.value,
+                "reason": item.policy_reason,
+                "explanation": item.policy_explanation,
+            }
+            for item in result.excluded_actions
+        ]
+        self._record_rules(
+            case,
+            blocked,
+            f"Merchant policy allowed {len(result.scored_actions)} and blocked {len(blocked)}.",
         )
         if not result.scored_actions:
             return

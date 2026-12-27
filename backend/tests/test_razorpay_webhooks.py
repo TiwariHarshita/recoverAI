@@ -284,6 +284,39 @@ def test_payment_captured_recovers_case_via_recoverai_note(db):
         assert len(AuditEventRepository(session).list_for_case(case.id)) == 2
 
 
+@pytest.mark.parametrize(
+    ("reason", "flagged"), [("payment_risk_check_failed", True), ("insufficient_funds", None)]
+)
+def test_failed_risk_check_on_our_link_flags_the_case(db, reason, flagged):
+    _, factory = db
+    with session_scope(factory) as session:
+        RecoveryCaseRepository(session).save(
+            RecoveryCase(
+                id="rc_flag_me",
+                merchant_id="acc_test",
+                customer_id="cust_1",
+                case_type=CaseType.PAYMENT_FAILURE,
+                status=RecoveryCaseStatus.ACTION_EXECUTED,
+                amount_at_risk=Decimal("1250.50"),
+                payment_id="pay_original_failed",
+            )
+        )
+    body = raw_event(
+        "payment.failed",
+        payment_entity(
+            payment_id="pay_second_try",
+            status="failed",
+            reason=reason,
+            notes={"recoverai_case_id": "rc_flag_me"},
+        ),
+    )
+
+    assert process(factory, body, "evt_flag").case_id == "rc_flag_me"
+    with session_scope(factory) as session:
+        case = RecoveryCaseRepository(session).get("rc_flag_me")
+        assert case.metadata.get("risk_flagged") is flagged
+
+
 def test_unmatched_success_event_is_safely_ignored(db):
     _, factory = db
     body = raw_event(

@@ -24,6 +24,8 @@ class PolicyReason(str, Enum):
 
     CASE_ALREADY_RECOVERED = "case_already_recovered"
 
+    RISK_REVIEW = "risk_review"
+
     DISPUTE_ACTIVE = "dispute_active"
 
     ACTIVE_PROMISE_TO_PAY = "active_promise_to_pay"
