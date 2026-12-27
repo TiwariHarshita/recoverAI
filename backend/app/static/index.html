@@ -7,39 +7,51 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header class="top">
-    <div class="brand"><h1>RecoverAI</h1><span id="mode" class="mode" hidden></span></div>
-    <nav aria-label="Views">
-      <button type="button" data-view="cases" aria-current="page">Cases</button>
-      <button type="button" data-view="results">Results</button>
-    </nav>
-    <div id="clock" class="clock" hidden>
-      <span id="now"></span>
-      <button type="button" id="advance">Advance 1 day</button>
-      <button type="button" id="reset" class="quiet">Start again</button>
+  <div class="app">
+    <aside class="side">
+      <h1 class="brand"><span class="logo" aria-hidden="true">₹</span>RecoverAI</h1>
+      <nav aria-label="Pages">
+        <button type="button" data-view="overview"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 1 7v8h5v-5h4v5h5V7z"/></svg>Overview</button>
+        <button type="button" data-view="cases"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 2h14v3H1zm0 5h14v3H1zm0 5h14v3H1z"/></svg>Cases</button>
+        <button type="button" data-view="approvals"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 14-5-5 2-2 3 3 7-8 2 2z"/></svg>Approvals<span id="waiting" class="count" hidden></span></button>
+        <button type="button" data-view="results"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 9h4v6H1zm5-4h4v10H6zm5-4h4v14h-4z"/></svg>Results</button>
+      </nav>
+      <div id="clock" class="clock" hidden>
+        <p id="mode">Demo with simulated payments</p>
+        <p id="now"></p>
+        <button type="button" id="advance" class="primary">Advance 1 day</button>
+        <button type="button" id="reset">Start again</button>
+      </div>
+    </aside>
+
+    <div class="page">
+      <header class="top">
+        <h2 id="title">Overview</h2>
+        <form id="search" role="search">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 1a6 6 0 1 0 3.5 10.9L14 15.4l1.4-1.4-3.5-3.5A6 6 0 0 0 7 1m0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8"/></svg>
+          <input id="query" type="search" placeholder="Find a case by reason, type or amount" aria-label="Find a case">
+        </form>
+      </header>
+
+      <p id="notice" class="notice" role="status" hidden></p>
+
+      <form id="keyform" class="keyform card" hidden>
+        <label for="key">API key</label>
+        <input id="key" type="password" autocomplete="off" required>
+        <button type="submit" class="primary">Open dashboard</button>
+      </form>
+
+      <main id="overview-view" hidden></main>
+      <main id="cases-view" class="work" hidden>
+        <section class="list card" aria-label="Cases">
+          <div class="filters" id="filters" role="group" aria-label="Filter by status"></div>
+          <div id="rows"></div>
+        </section>
+        <section class="detail card" id="detail" aria-live="polite" tabindex="-1"></section>
+      </main>
+      <main id="results-view" hidden></main>
     </div>
-  </header>
-
-  <p id="notice" class="notice" role="status" hidden></p>
-
-  <form id="keyform" class="keyform" hidden>
-    <label for="key">API key</label>
-    <input id="key" type="password" autocomplete="off" required>
-    <button type="submit">Open dashboard</button>
-  </form>
-
-  <main id="cases-view" hidden>
-    <section class="figures" id="figures" aria-label="Summary"></section>
-    <div class="work">
-      <section class="list" aria-label="Cases">
-        <div class="filters" id="filters" role="group" aria-label="Filter by status"></div>
-        <div id="rows"></div>
-      </section>
-      <section class="detail" id="detail" aria-live="polite" tabindex="-1"></section>
-    </div>
-  </main>
-
-  <main id="results-view" class="results" hidden></main>
+  </div>
   <script src="/static/app.js"></script>
 </body>
 </html>

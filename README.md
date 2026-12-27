@@ -2,7 +2,7 @@
 
 A backend that helps Razorpay merchants recover failed payments. It works out why a payment failed, scores the possible next steps, checks them against the merchant's rules, and picks one.
 
-> **Status:** live webhooks currently create a case and diagnose it. Choosing and running an action works in the simulator and tests, and isn't connected to the webhook yet. A dashboard, case APIs and a LangGraph workflow are planned. All results below are simulated.
+> **Status:** a signed Razorpay webhook opens a case, and the agent takes it from there: it plans, acts, follows up and stops. A dashboard shows every case and decision. It has only been tested with simulated customers and Razorpay test mode, so every result below is simulated.
 
 ## How it works
 
@@ -10,24 +10,45 @@ A backend that helps Razorpay merchants recover failed payments. It works out wh
 flowchart LR
     A["Razorpay webhook"] --> B["Diagnose failure"]
     B --> C["List possible actions"]
-    C --> D["Check merchant policy"]
-    D --> E["Score with ML model"]
-    E --> F["Execute, schedule or ask for approval"]
+    C --> D["Plan up to 3 steps ahead,<br/>within the merchant's rules"]
+    D --> E["Take the first step,<br/>or ask for approval"]
+    E --> F{"Paid?"}
+    F -- no --> C
+    F -- yes --> G["Close the case"]
 ```
 
-Possible actions include retrying now or later, sending a payment link, asking for a new payment method, sending a reminder, and escalating to a person.
+Possible actions include retrying now or later, sending a payment link, asking for a new payment method, sending a reminder, and handing the case to a person.
+
+**The planner** checks every allowed order of up to three steps, with several waiting times between them, and works out the money to expect from each plan. It takes only the first step of the best plan, then plans again after the result. In technical terms it solves a small finite-horizon Markov decision process exactly. The chance of each step being paid comes from a CatBoost model trained on full case histories, so it knows what was already tried and how recently the customer was contacted.
+
+**Hard limits** always come first: quiet hours, contact limits, do-not-contact requests, disputes, the merchant's recovery window, and a person's approval for large amounts. Every decision is written to an audit trail.
 
 ## Results
 
-200 simulated cases, 5 rollouts each:
+Share of the money at risk that was recovered, with the whole agent running on 1,000 simulated cases per customer type. Every method met the same cases:
 
-| Policy | Share of at-risk amount recovered |
-|---|---:|
-| Fixed rules | 36.7% |
-| CatBoost | 47.4% |
-| Logistic regression | 50.8% |
+| Method | Steady customers | Typical | Harsh |
+|---|---:|---:|---:|
+| One step at a time | 51.7% | 47.1% | 40.9% |
+| Hand to a person last, wait 96 hours | 72.8% | 63.8% | 56.5% |
+| **Planner** | **77.4%** | **72.2%** | **68.5%** |
 
-Both models beat the fixed rules. The simpler logistic model did slightly better than CatBoost here, and the two have almost the same ROC AUC (0.67) on held-out data.
+Typical and harsh customers get tired of messages, pay slowly, or opt out. Approvals were given automatically. The customers' behaviour is an assumption, and the model learned from the same kind of simulated customers, so real results could differ.
+
+Run the comparison again with `python -m experiments.compare_decisions`.
+
+## Try the demo
+
+It needs no database and no keys:
+
+```bash
+cd backend
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+RECOVERAI_DEMO=1 uvicorn app.main:app
+```
+
+Open http://localhost:8000, look at a case and its plan, then press **Advance 1 day** to watch payments arrive.
 
 ## Tech stack
 
@@ -40,9 +61,17 @@ git clone https://github.com/TiwariHarshita/recoverAI.git
 cd recoverAI/backend
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
-cp .env.example .env          # add your Razorpay TEST keys
+cp .env.example .env          # add your Razorpay TEST keys and a RECOVERAI_API_KEY
+set -a; source .env; set +a   # load the settings into this terminal
 docker compose -f docker-compose.postgres.yml up -d
+python -m app.db.init_db      # create the tables
 uvicorn app.main:app --reload
+```
+
+In a second terminal, with the same settings loaded, start the worker that follows up on cases:
+
+```bash
+python -m app.worker
 ```
 
 ## Run the tests

@@ -28,6 +28,10 @@ def test_demo_app_starts_and_moves_cases_forward(tmp_path, monkeypatch) -> None:
             case = client.get("/api/cases").json()[0]
             detail = client.get(f"/api/cases/{case['id']}").json()
             assert detail["audit"]
+
+            # The dashboard names these methods, so renaming one would break its tables.
+            for tested in client.get("/api/results").json()["decisions"]["results"].values():
+                assert {"one_step", "person_last_patient", "planner"} <= set(tested)
     finally:
         app.dependency_overrides.clear()
         if hasattr(app.state, "demo"):

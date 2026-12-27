@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.api.deps import demo_world, require_access
-from app.config import BATCH_RUN_PATH, EVALUATION_PATH
+from app.config import BATCH_RUN_PATH, DECISIONS_PATH, EVALUATION_PATH
 
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
@@ -24,7 +24,11 @@ def results() -> dict[str, Any]:
     """The saved simulation results shown on the dashboard."""
     return {
         name: json.loads(path.read_text()) if path.exists() else None
-        for name, path in (("policies", EVALUATION_PATH), ("agent", BATCH_RUN_PATH))
+        for name, path in (
+            ("policies", EVALUATION_PATH),
+            ("agent", BATCH_RUN_PATH),
+            ("decisions", DECISIONS_PATH),
+        )
     }
 
 
