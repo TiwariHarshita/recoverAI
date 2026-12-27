@@ -17,7 +17,9 @@ from app.domain.recovery_case import RecoveryCase
 from app.integrations.razorpay import (
     PaymentLinkCustomer,
     PaymentLinkRequest,
+    RazorpayAuthenticationError,
     RazorpayClient,
+    RazorpayConfigurationError,
     RazorpayIntegrationError,
 )
 from app.services.messages import build_message
@@ -216,6 +218,35 @@ class RecoveryActionExecutor:
             self.razorpay_client = RazorpayClient()
         return self.razorpay_client
 
+    def _create_or_find_link(
+        self, request: PaymentLinkRequest, action: RecoveryAction
+    ) -> dict[str, Any]:
+        """Create the link. If that fails, check whether Razorpay made it anyway.
+
+        A reply can be lost after the link was created. Razorpay then refuses the
+        same reference again, so the existing link has to be found and used.
+        """
+        try:
+            return self._client().create_payment_link(request)
+        except (RazorpayConfigurationError, RazorpayAuthenticationError):
+            raise  # Nothing was created, and a lookup would fail in the same way.
+        except RazorpayIntegrationError as exc:
+            # Until a lookup finds it, a link may exist that we do not know about.
+            action.metadata = {**action.metadata, "link_unclear": True}
+            try:
+                link = self._client().find_payment_link(action.id)
+            except RazorpayIntegrationError:
+                link = None
+            if link is None or link.get("status") in {"cancelled", "expired"}:
+                raise exc
+            return link
+
+    def close_unclear_link(self, action: RecoveryAction) -> None:
+        """Cancel a link that may have been created without us hearing back."""
+        link = self._client().find_payment_link(action.id)
+        if link and link.get("status") in {"created", "partially_paid"}:
+            self.cancel_payment_link(str(link["id"]))
+
     def _create_payment_link(
         self,
         recovery_case: RecoveryCase,
@@ -226,7 +257,7 @@ class RecoveryActionExecutor:
         now = self._now()
 
         try:
-            payload = self._client().create_payment_link(request)
+            payload = self._create_or_find_link(request, action)
             payment_link_id = str(payload.get("id") or "").strip()
             if not payment_link_id.startswith("plink_"):
                 raise RazorpayIntegrationError(
@@ -246,7 +277,7 @@ class RecoveryActionExecutor:
         action.status = ActionStatus.EXECUTED
         action.executed_at = now
         action.metadata = {
-            **action.metadata,
+            **{key: value for key, value in action.metadata.items() if key != "link_unclear"},
             "razorpay_payment_link_id": payment_link_id,
             "razorpay_payment_link_short_url": payload.get("short_url"),
             "razorpay_payment_link_status": payload.get("status"),

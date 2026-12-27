@@ -145,6 +145,20 @@ def test_create_fetch_and_cancel_payment_link() -> None:
     ]
 
 
+def test_find_payment_link_only_accepts_the_exact_reference() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/payment_links"
+        wanted = request.url.params["reference_id"]
+        links = [{"id": "plink_other", "reference_id": f"{wanted}_other"}]
+        if wanted == "act_1":
+            links.append({"id": "plink_1", "reference_id": "act_1"})
+        return httpx.Response(200, json={"payment_links": links})
+
+    with RazorpayClient(SETTINGS, transport=httpx.MockTransport(handler)) as client:
+        assert client.find_payment_link("act_1")["id"] == "plink_1"
+        assert client.find_payment_link("act_2") is None
+
+
 def test_authentication_error_preserves_provider_fields() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(401, json={

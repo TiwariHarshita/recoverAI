@@ -28,7 +28,7 @@ from app.domain.enums import (
 )
 from app.domain.policies import MerchantPolicy
 from app.domain.recovery_case import RecoveryCase
-from app.integrations.razorpay import RazorpayTransportError
+from app.integrations.razorpay import RazorpayAPIError, RazorpayTransportError
 from app.policy import MerchantPolicyEngine
 from app.policy.models import PolicyContext, PolicyReason
 from app.services.action_executor import PAYMENT_LINK_ACTIONS
@@ -135,6 +135,9 @@ class FakeRazorpay:
     def __init__(self) -> None:
         self.requests = []
         self.cancelled = []
+        self.links = {}
+        self.lose_replies = 0  # The link is created, but the reply never arrives.
+        self.can_search = True
         self.payment = {"status": "failed"}  # Set to an error to raise it.
 
     def fetch_payment(self, payment_id):
@@ -144,11 +147,32 @@ class FakeRazorpay:
 
     def cancel_payment_link(self, payment_link_id):
         self.cancelled.append(payment_link_id)
+        for link in self.links.values():
+            if link["id"] == payment_link_id:
+                link["status"] = "cancelled"
         return {"id": payment_link_id, "status": "cancelled"}
 
     def create_payment_link(self, request):
         self.requests.append(request)
-        return {"id": "plink_1", "short_url": "https://rzp.io/i/1", "status": "created"}
+        if request.reference_id in self.links:
+            raise RazorpayAPIError(
+                "payment link creation with reference ID already attempted", status_code=400
+            )
+        link = {
+            "id": f"plink_{len(self.links) + 1}",
+            "short_url": "https://rzp.io/i/1",
+            "status": "created",
+        }
+        self.links[request.reference_id] = link
+        if self.lose_replies:
+            self.lose_replies -= 1
+            raise RazorpayTransportError("Razorpay API request timed out")
+        return dict(link)
+
+    def find_payment_link(self, reference_id):
+        if not self.can_search:
+            raise RazorpayTransportError("Razorpay API request timed out")
+        return self.links.get(reference_id)
 
 
 class Agent:
@@ -348,3 +372,36 @@ def test_nothing_is_sent_when_razorpay_cannot_confirm_the_payment(start_agent) -
 
     assert agent.razorpay.requests == []
     assert agent.case.status == RecoveryCaseStatus.ESCALATED
+
+
+@pytest.mark.parametrize("can_search_at_once", [True, False])
+def test_a_link_is_kept_when_only_the_reply_was_lost(start_agent, can_search_at_once) -> None:
+    agent = start_agent(DAY)
+    agent.razorpay.lose_replies = 1
+    agent.razorpay.can_search = can_search_at_once
+    agent.now += timedelta(hours=24)
+    agent.service.step("rc_retry")
+    if not can_search_at_once:
+        assert agent.case.status == RecoveryCaseStatus.ACTION_SCHEDULED
+        agent.razorpay.can_search = True
+        agent.now += timedelta(hours=1)
+        agent.service.step("rc_retry")
+
+    assert agent.case.status == RecoveryCaseStatus.ACTION_EXECUTED
+    assert agent.action.metadata["razorpay_payment_link_id"] == "plink_1"
+    assert "link_unclear" not in agent.action.metadata
+    assert agent.razorpay.cancelled == []
+    assert agent.case.previous_contacts == 1
+
+
+def test_an_unseen_link_is_cancelled_when_the_case_is_stopped(start_agent) -> None:
+    agent = start_agent(DAY)
+    agent.razorpay.lose_replies, agent.razorpay.can_search = 1, False
+    agent.now += timedelta(hours=24)
+    agent.service.step("rc_retry")
+
+    agent.razorpay.can_search = True
+    agent.service.stop("rc_retry", actor="Asha")
+
+    assert agent.case.status == RecoveryCaseStatus.STOPPED
+    assert agent.razorpay.cancelled == ["plink_1"]

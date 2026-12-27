@@ -98,6 +98,12 @@ class SimulatedRazorpay:
         self.links[link["id"]] = link
         return dict(link)
 
+    def find_payment_link(self, reference_id: str) -> dict[str, Any] | None:
+        for link in self.links.values():
+            if link["reference_id"] == reference_id:
+                return dict(link)
+        return None
+
     def cancel_payment_link(self, payment_link_id: str) -> dict[str, Any]:
         link = self.links[payment_link_id]
         if link["status"] == "paid":

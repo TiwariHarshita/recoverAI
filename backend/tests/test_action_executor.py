@@ -50,6 +50,9 @@ class RecordingRazorpayClient:
             raise self.error
         return dict(self.response)
 
+    def find_payment_link(self, reference_id: str) -> dict[str, Any] | None:
+        return None
+
 
 @pytest.fixture
 def repositories() -> tuple[RecordingRepository, RecordingRepository]:

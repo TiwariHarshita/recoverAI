@@ -362,6 +362,17 @@ class RazorpayClient:
         payment_link_id = self._safe_id(payment_link_id, prefix="plink_")
         return self._request("GET", f"/payment_links/{payment_link_id}")
 
+    def find_payment_link(self, reference_id: str) -> dict[str, Any] | None:
+        """Find a link by the unique reference it was created with."""
+        payload = self._request("GET", "/payment_links", params={"reference_id": reference_id})
+        links = payload.get("payment_links")
+        if not isinstance(links, list):
+            raise RazorpayAPIError("Razorpay returned an unexpected list of payment links")
+        for link in links:
+            if isinstance(link, dict) and link.get("reference_id") == reference_id:
+                return link
+        return None
+
     def cancel_payment_link(self, payment_link_id: str) -> dict[str, Any]:
         payment_link_id = self._safe_id(payment_link_id, prefix="plink_")
         return self._request("POST", f"/payment_links/{payment_link_id}/cancel")

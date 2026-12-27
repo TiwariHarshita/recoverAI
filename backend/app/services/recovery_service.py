@@ -427,7 +427,7 @@ class RecoveryService:
             if action.action_type in ASKS_FOR_MONEY and not self._still_unpaid(case, action):
                 return case
             # Only one link may be live, or the customer could pay twice.
-            self._cancel_live_link(case)
+            self._cancel_live_link(case, keep=action.id)
             action = execute(case, action, customer=customer)
         except RazorpayIntegrationError as exc:
             return self._execution_failed(case, action, exc)
@@ -489,9 +489,14 @@ class RecoveryService:
                 case,
                 "The bank approved the original payment after all. "
                 "Collect or refund it in Razorpay.",
+                original_payment=status,
             )
         else:
-            self._escalate(case, f"Razorpay now shows the original payment as {status}. Check it.")
+            self._escalate(
+                case,
+                f"Razorpay now shows the original payment as {status}. Check it.",
+                original_payment=status,
+            )
         return False
 
     def _original_payment_succeeded(self, case: RecoveryCase) -> None:
@@ -576,7 +581,7 @@ class RecoveryService:
             return self._escalate(case, reason)
         return self._stop(case, reason, AuditActor.SYSTEM)
 
-    def _escalate(self, case: RecoveryCase, reason: str) -> RecoveryCase:
+    def _escalate(self, case: RecoveryCase, reason: str, **facts: str) -> RecoveryCase:
         self._cancel_link_quietly(case)
         case.status = RecoveryCaseStatus.ESCALATED
         self._save(case)
@@ -585,7 +590,7 @@ class RecoveryService:
             AuditEventType.CASE_ESCALATED,
             AuditActor.SYSTEM,
             f"Handed to a person. {reason}",
-            {"reason": reason, "remaining": str(self._remaining(case))},
+            {"reason": reason, "remaining": str(self._remaining(case)), **facts},
         )
         return case
 
@@ -603,9 +608,17 @@ class RecoveryService:
         )
         return case
 
-    def _cancel_live_link(self, case: RecoveryCase) -> None:
+    def _cancel_live_link(self, case: RecoveryCase, *, keep: str | None = None) -> None:
         for action in self.actions.list_for_case(case.id):
             link_id = action.metadata.get("razorpay_payment_link_id")
+            # The action being repeated keeps its link, because it is about to use it.
+            if not link_id and action.metadata.get("link_unclear") and action.id != keep:
+                self.executor.close_unclear_link(action)
+                action.metadata = {
+                    key: value for key, value in action.metadata.items() if key != "link_unclear"
+                }
+                self.actions.save(action)
+                continue
             if not link_id or action.metadata.get("link_closed"):
                 continue
             self.executor.cancel_payment_link(str(link_id))
