@@ -2,6 +2,12 @@
 
 A backend that helps Razorpay merchants recover failed payments. It works out why a payment failed, scores the possible next steps, checks them against the merchant's rules, and picks one.
 
+[![Watch the demo video](docs/demo-cover.jpg)](docs/demo.mp4)
+
+**[Watch the 85-second demo](docs/demo.mp4)** · **[Try it live](https://recoverai-mpdx.onrender.com)** (the first visit can take about a minute)
+
+<sub>All payments and results in the video are simulated. Voice: AI-generated with [ElevenLabs](https://elevenlabs.io).</sub>
+
 > **Status:** a signed Razorpay webhook opens a case, and the agent takes it from there: it plans, acts, follows up and stops. A dashboard shows every case and decision. It has only been tested with simulated customers and Razorpay test mode, so every result below is simulated.
 
 ## How it works
