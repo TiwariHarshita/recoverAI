@@ -1189,3 +1189,23 @@ def test_candidate_generator_output_plugs_into_policy(
         == PolicyDecision.ALLOWED
         for result in results
     )
+
+
+def test_rule_checks_agree_with_the_decision(base_case) -> None:
+    engine = MerchantPolicyEngine()
+    policy = make_policy().model_copy(update={"human_approval_threshold": Decimal("5000")})
+
+    def results(**context) -> dict[str, str]:
+        checks = engine.rule_checks(base_case, policy, make_context(**context))
+        return {check["rule"]: check["result"] for check in checks}
+
+    action = make_action(base_case, RecoveryActionType.SEND_REMINDER)
+    decision = engine.evaluate(base_case, action, policy, make_context()).decision
+    assert decision == PolicyDecision.REQUIRES_APPROVAL
+    assert results()["approval"] == "approval"
+    assert set(results().values()) == {"ok", "approval"}
+
+    # 20:00 UTC is 01:30 in India.
+    night = BASE_NOW.replace(hour=20)
+    assert results(now=night)["quiet_hours"] == "wait"
+    assert results(customer_do_not_contact=True)["do_not_contact"] == "blocked"

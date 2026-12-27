@@ -635,12 +635,19 @@ class RecoveryService:
             }
             for item in result.excluded_actions
         ]
+        checks = self.policy_engine.rule_checks(
+            case,
+            self.context.merchant_policy(case.merchant_id),
+            self._policy_context(
+                case, self.context.ensure_customer(case), self.actions.list_for_case(case.id)
+            ),
+        )
         self._audit(
             case,
             AuditEventType.POLICY_CHECKED,
             AuditActor.POLICY_ENGINE,
             f"Merchant policy allowed {len(result.scored_actions)} and blocked {len(blocked)}.",
-            {"blocked": blocked},
+            {"blocked": blocked, "checks": checks},
         )
         if not result.scored_actions:
             return

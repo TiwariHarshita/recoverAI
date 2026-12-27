@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.domain.actions import RecoveryAction
@@ -379,6 +380,50 @@ class MerchantPolicyEngine:
                 context=context,
             )
             for action in actions
+        ]
+
+    def rule_checks(
+        self,
+        recovery_case: RecoveryCase,
+        policy: MerchantPolicy,
+        context: PolicyContext,
+    ) -> list[dict[str, Any]]:
+        """
+        How the case stands against each main rule, for people to read.
+
+        ``evaluate`` makes the decision. This uses the same helpers, so the two agree.
+        """
+
+        contacts = self._count_recent_contacts(recovery_case, policy, context)
+        retries = recovery_case.recovery_retry_count
+        quiet = self._inside_quiet_hours(
+            self._merchant_local_time(context.now, policy.timezone), policy
+        )
+        large = recovery_case.amount_at_risk > policy.human_approval_threshold
+
+        def check(rule: str, broken: bool, otherwise: str = "blocked", **facts: Any):
+            return {"rule": rule, "result": otherwise if broken else "ok", **facts}
+
+        return [
+            check("do_not_contact", context.customer_do_not_contact),
+            check("dispute", context.dispute_active),
+            check(
+                "message_limit",
+                contacts >= policy.max_contacts_per_case,
+                used=contacts,
+                limit=policy.max_contacts_per_case,
+                days=policy.contact_window_days,
+            ),
+            check(
+                "retry_limit",
+                retries >= policy.max_payment_retries,
+                used=retries,
+                limit=policy.max_payment_retries,
+            ),
+            check("quiet_hours", quiet, "wait"),
+            check(
+                "approval", large, "approval", limit=str(policy.human_approval_threshold)
+            ),
         ]
 
     # =========================================================
