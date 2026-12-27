@@ -16,7 +16,11 @@ router = APIRouter(prefix="/api", tags=["dashboard"])
 @router.get("/status")
 def status(request: Request) -> dict[str, Any]:
     demo = demo_world(request)
-    return {"demo": demo is not None, "clock": demo.status() if demo else None}
+    return {
+        "demo": demo is not None,
+        "clock": demo.status() if demo else None,
+        "stories": demo.stories if demo else {},
+    }
 
 
 @router.get("/results", dependencies=[Depends(require_access)])

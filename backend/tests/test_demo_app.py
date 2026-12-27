@@ -111,6 +111,39 @@ def test_demo_can_open_a_few_days_in(tmp_path, monkeypatch) -> None:
             del app.state.demo
 
 
+def test_demo_has_a_real_case_for_every_story(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("RECOVERAI_DEMO", "1")
+    monkeypatch.setenv("RECOVERAI_DEMO_START_DAY", "6")  # The same day as in render.yaml.
+    monkeypatch.chdir(tmp_path)
+    try:
+        with TestClient(app) as client:
+            stories = client.get("/api/status").json()["stories"]
+            cases = {name: client.get(f"/api/cases/{id}").json() for name, id in stories.items()}
+            types = {name: [event["type"] for event in case["audit"]] for name, case in cases.items()}
+
+            assert cases["second_try"]["status"] == "recovered"
+            assert types["second_try"].count("action_scored") > 1
+            assert cases["approval"]["status"] == "waiting_approval"
+            assert cases["outage"]["status"] == "recovered"
+            assert "action_failed" in types["outage"]
+            assert cases["do_not_contact"]["status"] == "stopped"
+            assert "action_executed" not in types["do_not_contact"]
+
+            checks = {
+                name: {check["rule"]: check["result"] for check in event["data"]["checks"]}
+                for name, case in cases.items()
+                for event in case["audit"]
+                if event["type"] == "policy_checked"
+            }
+            assert checks["approval"]["approval"] == "approval"
+            assert checks["do_not_contact"]["do_not_contact"] == "blocked"
+    finally:
+        app.dependency_overrides.clear()
+        if hasattr(app.state, "demo"):
+            app.state.demo.engine.dispose()
+            del app.state.demo
+
+
 def test_browsers_check_for_a_new_dashboard() -> None:
     client = TestClient(app)
     for path in ("/", "/static/style.css", "/static/app.js"):

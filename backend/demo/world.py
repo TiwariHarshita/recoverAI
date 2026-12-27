@@ -44,8 +44,10 @@ from app.domain.enums import (
     ActionStatus,
     AuditActor,
     AuditEventType,
+    RecoveryActionType,
     RecoveryCaseStatus,
 )
+from app.domain.recovery_case import RecoveryCase
 from app.integrations.razorpay import PaymentLinkRequest, RazorpayAPIError
 from app.integrations.razorpay_webhooks import RazorpayWebhookSettings
 from app.policy import MerchantPolicyEngine
@@ -128,6 +130,7 @@ class DemoWorld:
         self.tick = timedelta(minutes=tick_minutes)
         self.model = probability_model
         self.start_day = start_day
+        self.stories: dict[str, str] = {}
         self.opening: tuple[dict[str, Any], dict[str, list[dict[str, Any]]]] | None = None
         self.reset()
 
@@ -220,6 +223,42 @@ class DemoWorld:
                 }
             state = copy.deepcopy({name: getattr(self, name) for name in CHANGING})
             self.opening = state, rows
+            self.stories = self._find_stories()
+
+    def _find_stories(self) -> dict[str, str]:
+        """Real cases that each show one thing the agent does, for the dashboard to link to."""
+        found: dict[str, list[RecoveryCase]] = {}
+        with self._session() as session:
+            actions = RecoveryActionRepository(session)
+            for case in RecoveryCaseRepository(session).list_recent(limit=None):
+                recovered = case.status == RecoveryCaseStatus.RECOVERED
+                steps = self._steps(actions.list_for_case(case.id))
+                if case.status == RecoveryCaseStatus.WAITING_APPROVAL:
+                    story = "approval"
+                elif recovered and steps == 1 and case.id in self.razorpay.outages:
+                    story = "outage"
+                elif recovered and steps > 1:
+                    story = "second_try"
+                elif (
+                    case.status == RecoveryCaseStatus.STOPPED
+                    and self.customers[case.customer_id].do_not_contact
+                ):
+                    story = "do_not_contact"
+                else:
+                    continue
+                found.setdefault(story, []).append(case)
+        return {
+            story: max(cases, key=lambda case: (case.amount_at_risk, case.id)).id
+            for story, cases in found.items()
+        }
+
+    @staticmethod
+    def _steps(history: list[RecoveryAction]) -> int:
+        return sum(
+            action.status == ActionStatus.EXECUTED
+            and action.action_type != RecoveryActionType.WAIT
+            for action in history
+        )
 
     def restart(self) -> None:
         """Go back to how the demo opened. Replaying those days is slow on a small server."""

@@ -17,4 +17,4 @@ services:
       - key: RECOVERAI_DEMO
         value: "1"
       - key: RECOVERAI_DEMO_START_DAY
-        value: "3"
+        value: "6"
