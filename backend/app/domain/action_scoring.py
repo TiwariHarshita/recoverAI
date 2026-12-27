@@ -207,6 +207,15 @@ class ExcludedAction(BaseModel):
     policy_explanation: str
 
 
+class PlannedStep(BaseModel):
+    """One step of a plan. Later steps only happen if the earlier ones fail."""
+
+    action: RecoveryActionType
+    run_at: datetime
+    follow_up_hours: float = Field(gt=0)
+    chance: float = Field(ge=0, le=1)
+
+
 class ActionSelectionResult(BaseModel):
     """
     Final deterministic action-selection result.
@@ -233,3 +242,6 @@ class ActionSelectionResult(BaseModel):
     )
 
     explanation: str
+
+    # Empty when only the next step was considered.
+    plan: list[PlannedStep] = Field(default_factory=list)
