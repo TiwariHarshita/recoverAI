@@ -50,6 +50,12 @@ RECOVERAI_DEMO=1 uvicorn app.main:app
 
 Open http://localhost:8000, look at a case and its plan, then press **Advance 1 day** to watch payments arrive.
 
+## Host the demo
+
+[render.yaml](render.yaml) sets up the demo on Render's free plan. In Render, choose **New**, then **Blueprint**, and pick this repository. It uses simulated payments only and needs no keys.
+
+The free plan stops the demo after 15 minutes without visitors. The next visit takes about a minute and starts the demo again on day 4.
+
 ## Tech stack
 
 Python, FastAPI, PostgreSQL, SQLAlchemy, CatBoost, scikit-learn, Razorpay Test APIs and webhooks, Docker
