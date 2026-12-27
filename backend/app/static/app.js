@@ -1,15 +1,23 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const state = { key: "", view: "overview", status: "", query: "", cases: [], selected: null, busy: false };
+const state = { key: "", view: "overview", status: "", query: "", cases: [], selected: null, busy: false, stories: {} };
 const VIEWS = {
   overview: ["Overview", "overview-view"], cases: ["Cases", "cases-view"],
-  approvals: ["Approvals", "cases-view"], results: ["Results", "results-view"],
+  results: ["Results", "results-view"],
 };
 const METHODS = {
-  one_step: "One step at a time", one_step_patient: "One step, waits 96 hours",
-  person_last: "Person last", person_last_patient: "Person last, waits 96 hours",
+  one_step: "One step at a time", one_step_patient: "One step at a time, waits 4 days",
+  person_last: "Asks a person last", person_last_patient: "Asks a person last, waits 4 days",
   planner: "Planner (used by the agent)",
+};
+
+/* Real cases from the demo that each show one thing the agent does. */
+const STORIES = {
+  second_try: ["The first try failed", "The agent waits, plans again and gets paid."],
+  approval: ["A person decides", "The amount is large, so the agent asks first."],
+  outage: ["Razorpay was down", "The agent tries again until the link works."],
+  do_not_contact: ["Do not contact", "The customer said no, so the agent stops."],
 };
 
 /* Build elements with text nodes only, so stored data can never become markup. */
@@ -27,6 +35,7 @@ function h(tag, props = {}, ...children) {
 }
 
 const words = (value) => {
+  if (value === "upi") return "UPI";
   const text = String(value || "unknown").replaceAll("_", " ");
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
@@ -96,11 +105,12 @@ function showWaiting(summary) {
   const waiting = summary.by_status.waiting_approval ? summary.by_status.waiting_approval.cases : 0;
   $("waiting").textContent = String(waiting);
   $("waiting").hidden = !waiting;
+  $("waiting").setAttribute("aria-label", `${waiting} waiting for approval`);
   return waiting;
 }
 
-function goToCase(id) {
-  state.status = ""; state.query = ""; state.selected = id;
+function goToCase(id, status = "") {
+  state.status = status; state.query = ""; state.selected = id;
   $("query").value = "";
   return run(() => show("cases"));
 }
@@ -113,6 +123,13 @@ async function loadOverview() {
   const tile = (value, label) => h("div", {}, h("strong", {}, String(value)), label);
   const waiting = showWaiting(data);
 
+  const stories = Object.entries(STORIES).filter(([name]) => state.stories[name]);
+  const intro = h("section", { class: "intro" },
+    h("p", { class: "lead" }, "RecoverAI plans the best way to recover each failed payment, and asks a person when it matters."),
+    stories.length ? h("div", { class: "stories" }, stories.map(([name, [title, text]]) =>
+      h("button", { type: "button", class: "card", onclick: () => goToCase(state.stories[name]) },
+        h("strong", {}, title), h("span", {}, text), h("span", { class: "go" }, "See this case")))) : null);
+
   const recovered = h("section", { class: "money card" },
     h("h3", {}, "Money recovered"),
     h("p", { class: "huge" }, money(data.recovered_amount)),
@@ -120,41 +137,41 @@ async function loadOverview() {
     h("div", { class: "tiles" },
       tile(data.cases, "cases in all"), tile(count("recovered"), "paid in full"),
       tile(count("action_scheduled") + count("action_executed") + count("waiting_customer"), "in progress"),
-      tile(count("escalated"), "with a person")),
-    h("div", { class: "buttons" },
-      h("button", { type: "button", class: "primary", onclick: () => run(() => show("cases")) }, "See all cases"),
-      h("button", { type: "button", onclick: () => run(() => show("results")) }, "How well it works")));
+      tile(count("escalated"), "with a person")));
 
   const queue = h("section", {},
     h("div", { class: "section" }, h("h3", {}, "Needs your approval"),
-      waiting > 3 ? h("button", { type: "button", onclick: () => run(() => show("approvals")) }, `View all ${waiting}`) : null),
+      waiting > 3 ? h("button", { type: "button", onclick: () => { state.status = "waiting_approval"; state.selected = null; run(() => show("cases")); } }, `View all ${waiting}`) : null),
     h("div", { class: "stack card" }, approvals.length
-      ? approvals.slice(0, 3).map((item) => h("button", { type: "button", onclick: () => goToCase(item.id) },
+      ? approvals.slice(0, 3).map((item) => h("button", { type: "button", onclick: () => goToCase(item.id, "waiting_approval") },
         h("strong", {}, words(item.failure_class)), h("strong", {}, money(item.amount_at_risk, item.currency)),
         h("small", {}, words(item.case_type))))
       : h("p", { class: "empty" }, "Nothing is waiting for you.")));
 
   const reasons = Object.entries(data.by_failure)
-    .sort(([, a], [, b]) => Number(b.at_risk) - Number(a.at_risk)).slice(0, 3)
-    .map(([reason, row]) => h("div", { class: "card" },
-      h("h4", {}, words(reason)),
-      h("p", { class: "big" }, percent(Number(row.at_risk) ? row.recovered / row.at_risk : 0)),
-      bar(Number(row.at_risk) ? row.recovered / row.at_risk : 0),
-      h("p", { class: "muted" }, `recovered: ${money(row.recovered)} of ${money(row.at_risk)}, ${row.cases} ${row.cases === 1 ? "case" : "cases"}`)));
+    .sort(([, a], [, b]) => Number(b.at_risk) - Number(a.at_risk)).slice(0, 4)
+    .map(([reason, row]) => {
+      const share = Number(row.at_risk) ? row.recovered / row.at_risk : 0;
+      return h("div", {}, h("span", {}, words(reason)),
+        h("strong", {}, `${money(row.recovered)} of ${money(row.at_risk)}`), bar(share));
+    });
 
   const tested = results.decisions && results.decisions.results.typical;
-  const proof = tested && h("div", { class: "card pink" },
-    h("div", { class: "versus" }, ["one_step", "person_last_patient", "planner"].map((name) =>
-      h("div", {}, h("span", {}, METHODS[name]), h("strong", {}, percent(tested[name].money_recovered)),
-        bar(tested[name].money_recovered)))),
-    h("p", { class: "muted" }, `Money recovered in a separate test of ${tested.planner.cases} simulated cases.`));
+  const proof = tested && h("section", {},
+    h("div", { class: "section" }, h("h3", {}, "Planning ahead recovers more"),
+      h("button", { type: "button", onclick: () => run(() => show("results")) }, "See the proof")),
+    h("div", { class: "card pink" },
+      h("div", { class: "versus" }, ["one_step", "person_last_patient", "planner"].map((name) =>
+        h("div", {}, h("span", {}, METHODS[name]), h("strong", {}, percent(tested[name].money_recovered)),
+          bar(tested[name].money_recovered)))),
+      h("p", { class: "muted" }, `Money recovered in a separate test of ${tested.planner.cases} simulated cases.`)));
 
   $("overview-view").replaceChildren(
+    intro,
     h("div", { class: "hero" }, recovered, queue),
-    h("div", { class: proof ? "lower split" : "lower" },
-      proof ? h("section", {}, h("div", { class: "section" }, h("h3", {}, "Planning ahead")), proof) : null,
+    h("div", { class: proof ? "lower split" : "lower" }, proof || null,
       h("section", {}, h("div", { class: "section" }, h("h3", {}, "Biggest reasons for failure")),
-        h("div", { class: "reasons" }, reasons))));
+        h("div", { class: "card padded" }, h("div", { class: "versus" }, reasons)))));
 }
 
 /* ---------- Cases ---------- */
@@ -165,7 +182,7 @@ function renderFilters() {
   $("filters").replaceChildren(...filters.map(([value, label]) =>
     h("button", {
       type: "button", "aria-pressed": String(state.status === value),
-      onclick: () => { state.status = value; state.selected = null; run(() => show(value === "waiting_approval" ? "approvals" : "cases")); },
+      onclick: () => { state.status = value; state.selected = null; run(() => show("cases")); },
     }, label)));
 }
 
@@ -193,13 +210,70 @@ function renderRows() {
     badge(item.status))));
 }
 
+const span = (hours) => (hours >= 48 ? `${Math.round(hours / 24)} days` : `${Math.round(hours)} hours`);
+
 function planSteps(plan) {
-  const wait = (hours) => (hours >= 48 ? `${Math.round(hours / 24)} days` : `${Math.round(hours)} hours`);
   return h("ol", { class: "plan" }, plan.map((step, index) => h("li", {},
     index === 0 ? "First" : "If that fails",
     h("strong", {}, words(step.action)),
     h("p", { class: "big" }, percent(step.chance)),
-    `chance, then wait ${wait(step.follow_up_hours)}`)));
+    `chance, then wait ${span(step.follow_up_hours)}`)));
+}
+
+/* What each recorded rule check means, for each way it can turn out. */
+const RULES = {
+  do_not_contact: { ok: () => "Customer can be contacted", blocked: () => "Customer asked not to be contacted" },
+  dispute: { ok: () => "No open dispute", blocked: () => "The customer has an open dispute" },
+  message_limit: {
+    ok: (item) => `${item.used} of ${item.limit} messages used in ${item.days} days`,
+    blocked: (item) => `All ${item.limit} messages used in ${item.days} days`,
+  },
+  retry_limit: {
+    ok: (item) => `${item.used} of ${item.limit} retries used`, blocked: (item) => `All ${item.limit} retries used`,
+  },
+  quiet_hours: { ok: () => "Daytime, so messages are allowed", wait: () => "Night time, so messages wait until morning" },
+  approval: {
+    ok: (item, currency) => `Under ${money(item.limit, currency)}, no approval needed`,
+    approval: (item, currency) => `Over ${money(item.limit, currency)}, a person must approve`,
+  },
+};
+const RESULT = { ok: "Passed", blocked: "Stopped", wait: "Wait", approval: "Ask" };
+
+function ruleList(checks, currency) {
+  return h("ul", { class: "rules" }, checks.filter((item) => RULES[item.rule]).map((item) =>
+    h("li", {}, h("span", { class: `verdict is-${item.result}` }, RESULT[item.result]),
+      RULES[item.rule][item.result](item, currency))));
+}
+
+/* The history without the parts already explained above it. */
+function timeline(item) {
+  const hidden = ["case_created", "case_diagnosed", "policy_checked", "case_recovered"];
+  let plans = 0;
+  const steps = item.audit.map((event) => {
+    if (hidden.includes(event.type)) return null;
+    let text = event.message.replace("Customer outreach is inside merchant-configured quiet hours.",
+      "It is night time, so this waits until morning.");
+    let extra = null;
+    if (event.type === "action_scored") {
+      plans += 1;
+      if (plans === 1) return null;
+      text = "The agent planned again.";
+    } else if (event.type === "payment_received") {
+      text = `${money(event.data.recovered_amount || item.recovered_amount, item.currency, 2)} paid.`;
+    } else if (event.type === "action_executed") {
+      const action = item.actions.find((one) => one.id === event.data.action_id);
+      text = text.replace(/^(.*): done\.$/, "Done: $1.");
+      if (action && action.message) {
+        extra = [h("blockquote", {}, action.message),
+          action.customer_notified ? null : h("p", { class: "muted" }, "Prepared, not sent. Customer messages are off.")];
+      }
+    }
+    return h("li", { class: event.type }, h("time", { datetime: event.at }, when(event.at)), h("div", {}, text, extra));
+  }).filter(Boolean);
+  if (["action_executed", "waiting_customer"].includes(item.status)) {
+    steps.push(h("li", { class: "now" }, h("span", {}, "Now"), h("div", {}, "Waiting for the customer to pay.")));
+  }
+  return steps;
 }
 
 function decisionTable(event, currency) {
@@ -218,27 +292,22 @@ function decisionTable(event, currency) {
 }
 
 function renderDetail(item) {
-  const last = (type) => item.audit.filter((event) => event.type === type).at(-1);
-  const diagnosed = item.audit.find((event) => event.type === "case_diagnosed");
-  const scored = last("action_scored");
-  const checked = last("policy_checked");
-  const blocked = checked && checked.data.blocked ? checked.data.blocked : [];
+  const all = (type) => item.audit.filter((event) => event.type === type);
+  const diagnosed = all("case_diagnosed")[0];
+  const checked = all("policy_checked").filter((event) => event.data.checks).at(-1);
+  const plans = all("action_scored");
   const pending = item.actions.find((action) => action.status === "requires_approval");
   const parts = [
     h("div", { class: "head" },
       h("h3", {}, money(item.amount_at_risk, item.currency, 2)), badge(item.status)),
-    h("p", { class: "summary" }, h("strong", {}, `${words(item.failure_class)}. `),
-      diagnosed ? diagnosed.message : ""),
     h("p", { class: "muted" }, [
+      words(item.case_type),
       item.payment_method && item.payment_method !== "unknown" ? words(item.payment_method) : null,
       item.customer && item.customer.phone ? item.customer.phone : null,
-      Number(item.recovered_amount) > 0 ? `${money(item.recovered_amount, item.currency, 2)} recovered` : null,
-      item.customer && item.customer.do_not_contact ? "Asked not to be contacted" : null,
     ].filter(Boolean).join(", ")),
   ];
 
   if (item.status === "waiting_approval" && pending) {
-    const request = last("approval_requested");
     const decide = (verb) => (event) => run(async () => {
       await api(`/cases/${item.id}/${verb}`, { method: "POST", body: JSON.stringify({ approver: "Dashboard user" }) });
       await load();
@@ -246,47 +315,50 @@ function renderDetail(item) {
       notify(verb === "approve" ? "Approved. The agent has taken the next step." : "Rejected. Recovery has stopped.", true);
     }, event.currentTarget);
     parts.push(h("div", { class: "approval" },
-      h("p", {}, h("strong", {}, `${words(pending.action_type)} needs your approval. `),
-        request && request.data.reason ? request.data.reason : ""),
+      h("p", {}, h("strong", {}, "The agent needs your approval. "), `It wants to: ${words(pending.action_type).toLowerCase()}.`),
       h("div", { class: "buttons" },
         h("button", { type: "button", class: "primary", onclick: decide("approve") }, "Approve"),
         h("button", { type: "button", onclick: decide("reject") }, "Reject and stop"))));
   }
 
-  if (scored) {
-    if (scored.data.plan && scored.data.plan.length) {
-      parts.push(h("h4", {}, "The plan"), planSteps(scored.data.plan));
-    }
-    parts.push(h("h4", {}, "Why the agent chose this"), decisionTable(scored, item.currency));
-    if (blocked.length) {
-      parts.push(h("ul", { class: "blocked muted" }, blocked.map((rule) =>
-        h("li", {}, `${words(rule.action)} blocked: ${rule.explanation}`))));
-    }
+  parts.push(h("h4", {}, "What went wrong"),
+    h("p", { class: "summary" }, h("strong", {}, `${words(item.failure_class)}. `), diagnosed ? diagnosed.message : ""));
+
+  if (checked) {
+    const blocked = checked.data.blocked || [];
+    parts.push(h("h4", {}, "Rules checked"), ruleList(checked.data.checks, item.currency),
+      blocked.length ? h("p", { class: "muted" },
+        `Not allowed: ${blocked.map((rule) => words(rule.action).toLowerCase()).join(", ")}.`) : null);
   }
 
-  const taken = item.actions.filter((action) => !["proposed", "requires_approval"].includes(action.status));
-  if (taken.length) {
-    parts.push(h("h4", {}, "Steps taken"), h("div", { class: "scroll" }, h("table", {}, h("tbody", {},
-      taken.map((action) => h("tr", {},
-        h("td", {}, words(action.action_type),
-          action.message ? h("blockquote", {}, action.message) : null,
-          action.message && !action.customer_notified
-            ? h("p", { class: "muted" }, "Prepared, not sent. Customer messages are off.") : null),
-        h("td", {}, h("span", { class: `state ${action.status}` }, words(action.status))),
-        h("td", { class: "num muted" }, action.executed_at || action.scheduled_for
-          ? when(action.executed_at || action.scheduled_for) : "")))))));
-  }
+  plans.forEach((event, index) => {
+    const steps = event.data.plan || [];
+    const table = decisionTable(event, item.currency);
+    const title = plans.length === 1 ? "The plan" : index === 0 ? "The first plan" : "The new plan";
+    parts.push(h("h4", {}, title, plans.length > 1 ? h("small", {}, when(event.at)) : null));
+    if (steps.length) {
+      parts.push(planSteps(steps), h("details", {}, h("summary", {}, "Compare every option"), table));
+    } else parts.push(table);
+  });
 
-  parts.push(h("h4", {}, "Audit trail"), h("ol", { class: "trail" }, item.audit.map((event) =>
+  const steps = timeline(item);
+  if (steps.length) parts.push(h("h4", {}, "What happened"), h("ol", { class: "steps" }, steps));
+
+  parts.push(h("details", {}, h("summary", {}, "Show full history"), h("ol", { class: "trail" }, item.audit.map((event) =>
     h("li", {}, h("time", { datetime: event.at }, when(event.at)),
-      h("span", { class: "who" }, WHO[event.actor] || words(event.actor)), h("span", {}, event.message)))));
-  $("detail").replaceChildren(...parts);
+      h("span", { class: "who" }, WHO[event.actor] || words(event.actor)), h("span", {}, event.message))))));
+  $("detail").replaceChildren(...parts.filter(Boolean));
 }
 
 async function open(id, focus = false) {
   state.selected = id;
   document.querySelectorAll(".row").forEach((row) =>
     row.dataset.id === id ? row.setAttribute("aria-current", "") : row.removeAttribute("aria-current"));
+  const row = document.querySelector(".row[aria-current]");
+  if (row) { // Scroll the list only, never the page.
+    const list = $("rows"), gap = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    if (gap < 0 || gap + row.offsetHeight > list.clientHeight) list.scrollTop += gap - row.offsetHeight;
+  }
   renderDetail(await api(`/cases/${id}`));
   if (focus && window.innerWidth <= 1180) $("detail").scrollIntoView({ behavior: "smooth" });
 }
@@ -311,27 +383,48 @@ async function load() {
 
 /* ---------- Results ---------- */
 
+const CUSTOMERS = {
+  steady: "Steady customers never tire of messages.",
+  typical: "Typical customers tire of messages, and some opt out.",
+  harsh: "Harsh customers pay slowly, tire quickly and opt out more often.",
+};
+
+function comparison(decisions) {
+  const chart = h("div", { class: "versus tall", "aria-live": "polite" });
+  const about = h("p", {});
+  const choices = h("div", { class: "buttons", role: "group", "aria-label": "Kind of customer" });
+  const pick = (kind) => {
+    const tested = decisions.results[kind];
+    const best = tested.planner.money_recovered;
+    const others = Object.keys(METHODS).filter((name) => name !== "planner")
+      .map((name) => tested[name].money_recovered);
+    about.textContent = `${CUSTOMERS[kind] || ""} The planner recovered ${percent(best)} of the money. The next best method recovered ${percent(Math.max(...others))}.`;
+    chart.replaceChildren(...Object.entries(METHODS)
+      .sort(([a], [b]) => tested[b].money_recovered - tested[a].money_recovered).map(([name, label]) =>
+      h("div", { class: name === "planner" && "best" }, h("span", {}, label),
+        h("strong", {}, percent(tested[name].money_recovered)), bar(tested[name].money_recovered))));
+    for (const button of choices.children) button.setAttribute("aria-pressed", String(button.dataset.kind === kind));
+  };
+  const kinds = Object.keys(decisions.results);
+  choices.append(...kinds.map((kind) =>
+    h("button", { type: "button", "data-kind": kind, onclick: () => pick(kind) }, words(kind))));
+  pick(kinds.includes("typical") ? "typical" : kinds[0]);
+  return h("section", { class: "card" },
+    h("h3", {}, "Planning ahead recovers more money"), about, choices, chart,
+    h("p", { class: "muted" }, `Every method met the same ${decisions.results[kinds[0]].planner.cases} simulated cases for each kind of customer. Approvals were given automatically.`));
+}
+
 async function loadResults() {
   const { agent, policies, decisions } = await api("/results");
   const parts = [];
-  if (decisions) {
-    const kinds = Object.keys(decisions.results);
-    const cases = decisions.results[kinds[0]].planner.cases;
-    parts.push(h("section", { class: "card" },
-      h("h3", {}, "Planning ahead against simpler rules"),
-      h("p", {}, `Money recovered. Every method met the same ${cases} simulated cases for each kind of customer. Steady customers never tire of messages. Typical and harsh ones do, and some opt out. Approvals were given automatically.`),
-      h("div", { class: "scroll" }, h("table", {},
-        h("thead", {}, h("tr", {}, h("th", {}, "Method"), kinds.map((kind) => h("th", { class: "num" }, words(kind))))),
-        h("tbody", {}, Object.entries(METHODS).map(([name, label]) =>
-          h("tr", { class: name === "planner" && "chosen" }, h("td", {}, label),
-            kinds.map((kind) => h("td", { class: "num" }, percent(decisions.results[kind][name].money_recovered))))))))));
-  }
+  const more = [];
+  if (decisions) parts.push(comparison(decisions));
   if (agent) {
     const totals = agent.runs.reduce((sum, item) => ({
       cases: sum.cases + item.cases, risk: sum.risk + Number(item.amount_at_risk),
       got: sum.got + Number(item.recovered_amount), none: sum.none + Number(item.do_nothing_expected),
     }), { cases: 0, risk: 0, got: 0, none: 0 });
-    parts.push(h("section", { class: "card" },
+    more.push(h("section", { class: "card" },
       h("h3", {}, "The whole agent, start to finish"),
       h("p", {}, `${totals.cases} simulated cases in ${agent.runs.length} separate runs. The agent recovered ${percent(totals.got / totals.risk)} of the money at risk. Doing nothing would be expected to bring in ${percent(totals.none / totals.risk)}. Approvals were given automatically.`),
       h("div", { class: "scroll" }, h("table", {},
@@ -346,7 +439,7 @@ async function loadResults() {
   }
   if (policies) {
     const names = { rules_first: "Fixed rules", recoverai_catboost_erv: "CatBoost", logistic_erv: "Logistic regression" };
-    parts.push(h("section", { class: "card" },
+    more.push(h("section", { class: "card" },
       h("h3", {}, "Choosing the first step"),
       h("p", {}, `${policies.evaluated_case_count} new simulated cases, ${policies.rollouts_per_case} tries each. Each method picks one action per case, without planning ahead.`),
       h("div", { class: "scroll" }, h("table", {},
@@ -357,6 +450,7 @@ async function loadResults() {
               h("i", { width: percent(policies.summaries[key].recovered_amount_rate) })),
             percent(policies.summaries[key].recovered_amount_rate))))))))));
   }
+  if (more.length) parts.push(h("details", { class: "more" }, h("summary", {}, "More tests"), more));
   parts.push(h("p", { class: "muted" }, "Every result here comes from simulated customers, not real payments."));
   $("results-view").replaceChildren(...parts);
 }
@@ -370,8 +464,6 @@ function showClock(clock) {
 
 function show(view) {
   const [title, id] = VIEWS[view];
-  if (view === "approvals") state.status = "waiting_approval";
-  else if (view === "cases" && state.view === "approvals" && state.status === "waiting_approval") state.status = "";
   state.view = view;
   $("title").textContent = title;
   document.querySelectorAll("nav button").forEach((button) =>
@@ -412,6 +504,7 @@ $("keyform").addEventListener("submit", (event) => {
 run(async () => {
   const status = await api("/status");
   $("clock").hidden = !status.demo;
+  state.stories = status.stories || {};
   showClock(status.clock);
   await show("overview");
 });
