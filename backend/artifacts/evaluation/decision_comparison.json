@@ -27,54 +27,54 @@
         "money_recovered": 0.517,
         "money_after_costs": 0.5129,
         "cases_paid": 0.62,
-        "cases_paid_late": 0.022,
+        "cases_paid_late": 0.021,
         "average_case": 0.62,
-        "messages_per_case": 1.591,
-        "handed_to_person": 0.176,
+        "messages_per_case": 1.584,
+        "handed_to_person": 0.177,
         "opted_out": 0
       },
       "one_step_patient": {
         "cases": 1000,
-        "money_recovered": 0.5904,
-        "money_after_costs": 0.5868,
-        "cases_paid": 0.7,
-        "cases_paid_late": 0.085,
-        "average_case": 0.7,
-        "messages_per_case": 1.288,
-        "handed_to_person": 0.147,
+        "money_recovered": 0.5903,
+        "money_after_costs": 0.5867,
+        "cases_paid": 0.699,
+        "cases_paid_late": 0.081,
+        "average_case": 0.699,
+        "messages_per_case": 1.281,
+        "handed_to_person": 0.149,
         "opted_out": 0
       },
       "person_last": {
         "cases": 1000,
-        "money_recovered": 0.5988,
-        "money_after_costs": 0.5948,
-        "cases_paid": 0.635,
-        "cases_paid_late": 0.028,
-        "average_case": 0.635,
-        "messages_per_case": 1.718,
-        "handed_to_person": 0.133,
+        "money_recovered": 0.5987,
+        "money_after_costs": 0.5947,
+        "cases_paid": 0.634,
+        "cases_paid_late": 0.026,
+        "average_case": 0.634,
+        "messages_per_case": 1.7,
+        "handed_to_person": 0.136,
         "opted_out": 0
       },
       "person_last_patient": {
         "cases": 1000,
-        "money_recovered": 0.7284,
-        "money_after_costs": 0.7252,
-        "cases_paid": 0.73,
-        "cases_paid_late": 0.094,
-        "average_case": 0.73,
-        "messages_per_case": 1.381,
-        "handed_to_person": 0.097,
+        "money_recovered": 0.7278,
+        "money_after_costs": 0.7247,
+        "cases_paid": 0.725,
+        "cases_paid_late": 0.089,
+        "average_case": 0.725,
+        "messages_per_case": 1.363,
+        "handed_to_person": 0.105,
         "opted_out": 0
       },
       "planner": {
         "cases": 1000,
-        "money_recovered": 0.7742,
-        "money_after_costs": 0.7715,
-        "cases_paid": 0.763,
-        "cases_paid_late": 0.115,
-        "average_case": 0.763,
-        "messages_per_case": 1.408,
-        "handed_to_person": 0.096,
+        "money_recovered": 0.7769,
+        "money_after_costs": 0.7741,
+        "cases_paid": 0.759,
+        "cases_paid_late": 0.11,
+        "average_case": 0.759,
+        "messages_per_case": 1.39,
+        "handed_to_person": 0.104,
         "opted_out": 0
       }
     },
@@ -84,10 +84,10 @@
         "money_recovered": 0.4707,
         "money_after_costs": 0.4665,
         "cases_paid": 0.532,
-        "cases_paid_late": 0.024,
+        "cases_paid_late": 0.023,
         "average_case": 0.532,
-        "messages_per_case": 1.66,
-        "handed_to_person": 0.178,
+        "messages_per_case": 1.653,
+        "handed_to_person": 0.179,
         "opted_out": 30
       },
       "one_step_patient": {
@@ -95,43 +95,43 @@
         "money_recovered": 0.5506,
         "money_after_costs": 0.5468,
         "cases_paid": 0.644,
-        "cases_paid_late": 0.08,
+        "cases_paid_late": 0.077,
         "average_case": 0.644,
-        "messages_per_case": 1.31,
-        "handed_to_person": 0.153,
+        "messages_per_case": 1.303,
+        "handed_to_person": 0.154,
         "opted_out": 17
       },
       "person_last": {
         "cases": 1000,
-        "money_recovered": 0.5072,
-        "money_after_costs": 0.503,
-        "cases_paid": 0.535,
-        "cases_paid_late": 0.025,
-        "average_case": 0.535,
-        "messages_per_case": 1.788,
-        "handed_to_person": 0.141,
+        "money_recovered": 0.5071,
+        "money_after_costs": 0.5029,
+        "cases_paid": 0.534,
+        "cases_paid_late": 0.023,
+        "average_case": 0.534,
+        "messages_per_case": 1.77,
+        "handed_to_person": 0.144,
         "opted_out": 34
       },
       "person_last_patient": {
         "cases": 1000,
-        "money_recovered": 0.6385,
-        "money_after_costs": 0.635,
-        "cases_paid": 0.663,
-        "cases_paid_late": 0.089,
-        "average_case": 0.663,
-        "messages_per_case": 1.408,
-        "handed_to_person": 0.116,
+        "money_recovered": 0.6383,
+        "money_after_costs": 0.6347,
+        "cases_paid": 0.661,
+        "cases_paid_late": 0.085,
+        "average_case": 0.661,
+        "messages_per_case": 1.39,
+        "handed_to_person": 0.121,
         "opted_out": 20
       },
       "planner": {
         "cases": 1000,
-        "money_recovered": 0.7219,
-        "money_after_costs": 0.719,
-        "cases_paid": 0.709,
-        "cases_paid_late": 0.111,
-        "average_case": 0.709,
-        "messages_per_case": 1.43,
-        "handed_to_person": 0.108,
+        "money_recovered": 0.7249,
+        "money_after_costs": 0.7219,
+        "cases_paid": 0.708,
+        "cases_paid_late": 0.107,
+        "average_case": 0.708,
+        "messages_per_case": 1.412,
+        "handed_to_person": 0.113,
         "opted_out": 19
       }
     },
@@ -141,10 +141,10 @@
         "money_recovered": 0.4093,
         "money_after_costs": 0.405,
         "cases_paid": 0.458,
-        "cases_paid_late": 0.023,
+        "cases_paid_late": 0.022,
         "average_case": 0.458,
-        "messages_per_case": 1.682,
-        "handed_to_person": 0.184,
+        "messages_per_case": 1.675,
+        "handed_to_person": 0.185,
         "opted_out": 96
       },
       "one_step_patient": {
@@ -152,43 +152,43 @@
         "money_recovered": 0.5035,
         "money_after_costs": 0.4997,
         "cases_paid": 0.588,
-        "cases_paid_late": 0.074,
+        "cases_paid_late": 0.071,
         "average_case": 0.588,
-        "messages_per_case": 1.333,
-        "handed_to_person": 0.157,
+        "messages_per_case": 1.326,
+        "handed_to_person": 0.158,
         "opted_out": 48
       },
       "person_last": {
         "cases": 1000,
-        "money_recovered": 0.4023,
-        "money_after_costs": 0.398,
+        "money_recovered": 0.4054,
+        "money_after_costs": 0.4011,
         "cases_paid": 0.456,
-        "cases_paid_late": 0.022,
+        "cases_paid_late": 0.02,
         "average_case": 0.456,
-        "messages_per_case": 1.813,
-        "handed_to_person": 0.15,
+        "messages_per_case": 1.795,
+        "handed_to_person": 0.152,
         "opted_out": 109
       },
       "person_last_patient": {
         "cases": 1000,
-        "money_recovered": 0.5653,
-        "money_after_costs": 0.5616,
-        "cases_paid": 0.602,
-        "cases_paid_late": 0.081,
-        "average_case": 0.602,
-        "messages_per_case": 1.434,
-        "handed_to_person": 0.127,
+        "money_recovered": 0.5683,
+        "money_after_costs": 0.5645,
+        "cases_paid": 0.601,
+        "cases_paid_late": 0.077,
+        "average_case": 0.601,
+        "messages_per_case": 1.416,
+        "handed_to_person": 0.132,
         "opted_out": 52
       },
       "planner": {
         "cases": 1000,
-        "money_recovered": 0.6845,
-        "money_after_costs": 0.6814,
-        "cases_paid": 0.653,
-        "cases_paid_late": 0.096,
-        "average_case": 0.653,
-        "messages_per_case": 1.45,
-        "handed_to_person": 0.118,
+        "money_recovered": 0.6875,
+        "money_after_costs": 0.6843,
+        "cases_paid": 0.652,
+        "cases_paid_late": 0.092,
+        "average_case": 0.652,
+        "messages_per_case": 1.432,
+        "handed_to_person": 0.123,
         "opted_out": 54
       }
     }
@@ -196,96 +196,96 @@
   "planner_minus": {
     "steady": {
       "one_step": {
-        "money": 0.2572,
-        "average_case": 0.143,
-        "money_low": 0.1924,
-        "money_high": 0.3255,
-        "average_case_low": 0.117,
-        "average_case_high": 0.169
+        "money": 0.2598,
+        "average_case": 0.139,
+        "money_low": 0.1965,
+        "money_high": 0.3273,
+        "average_case_low": 0.113,
+        "average_case_high": 0.165
       },
       "one_step_patient": {
-        "money": 0.1839,
-        "average_case": 0.063,
-        "money_low": 0.1251,
-        "money_high": 0.2473,
-        "average_case_low": 0.044,
-        "average_case_high": 0.082
+        "money": 0.1866,
+        "average_case": 0.06,
+        "money_low": 0.1283,
+        "money_high": 0.2501,
+        "average_case_low": 0.042,
+        "average_case_high": 0.079
       },
       "person_last": {
-        "money": 0.1754,
-        "average_case": 0.128,
-        "money_low": 0.1168,
-        "money_high": 0.2335,
-        "average_case_low": 0.103,
-        "average_case_high": 0.152
+        "money": 0.1782,
+        "average_case": 0.125,
+        "money_low": 0.1204,
+        "money_high": 0.2359,
+        "average_case_low": 0.1,
+        "average_case_high": 0.149
       },
       "person_last_patient": {
-        "money": 0.0459,
-        "average_case": 0.033,
-        "money_low": 0.0108,
-        "money_high": 0.0851,
-        "average_case_low": 0.018,
-        "average_case_high": 0.048
+        "money": 0.049,
+        "average_case": 0.034,
+        "money_low": 0.0147,
+        "money_high": 0.0879,
+        "average_case_low": 0.019,
+        "average_case_high": 0.049
       }
     },
     "typical": {
       "one_step": {
-        "money": 0.2512,
-        "average_case": 0.177,
-        "money_low": 0.1862,
-        "money_high": 0.3192,
-        "average_case_low": 0.151,
-        "average_case_high": 0.204
+        "money": 0.2542,
+        "average_case": 0.176,
+        "money_low": 0.1905,
+        "money_high": 0.3228,
+        "average_case_low": 0.15,
+        "average_case_high": 0.202
       },
       "one_step_patient": {
-        "money": 0.1714,
-        "average_case": 0.065,
-        "money_low": 0.1116,
-        "money_high": 0.2357,
+        "money": 0.1743,
+        "average_case": 0.064,
+        "money_low": 0.1156,
+        "money_high": 0.2389,
         "average_case_low": 0.045,
-        "average_case_high": 0.085
+        "average_case_high": 0.084
       },
       "person_last": {
-        "money": 0.2147,
+        "money": 0.2178,
         "average_case": 0.174,
-        "money_low": 0.1573,
-        "money_high": 0.2755,
+        "money_low": 0.1606,
+        "money_high": 0.2779,
         "average_case_low": 0.148,
         "average_case_high": 0.2
       },
       "person_last_patient": {
-        "money": 0.0835,
-        "average_case": 0.046,
-        "money_low": 0.0432,
-        "money_high": 0.1289,
-        "average_case_low": 0.029,
-        "average_case_high": 0.064
+        "money": 0.0866,
+        "average_case": 0.047,
+        "money_low": 0.0473,
+        "money_high": 0.1317,
+        "average_case_low": 0.03,
+        "average_case_high": 0.065
       }
     },
     "harsh": {
       "one_step": {
-        "money": 0.2752,
-        "average_case": 0.195,
-        "money_low": 0.2121,
-        "money_high": 0.3439,
-        "average_case_low": 0.168,
-        "average_case_high": 0.223
+        "money": 0.2782,
+        "average_case": 0.194,
+        "money_low": 0.2163,
+        "money_high": 0.3466,
+        "average_case_low": 0.167,
+        "average_case_high": 0.221
       },
       "one_step_patient": {
-        "money": 0.181,
-        "average_case": 0.065,
-        "money_low": 0.121,
-        "money_high": 0.244,
-        "average_case_low": 0.045,
-        "average_case_high": 0.086
+        "money": 0.184,
+        "average_case": 0.064,
+        "money_low": 0.1249,
+        "money_high": 0.2471,
+        "average_case_low": 0.044,
+        "average_case_high": 0.085
       },
       "person_last": {
-        "money": 0.2822,
-        "average_case": 0.197,
-        "money_low": 0.2196,
-        "money_high": 0.3486,
-        "average_case_low": 0.171,
-        "average_case_high": 0.224
+        "money": 0.2821,
+        "average_case": 0.196,
+        "money_low": 0.2194,
+        "money_high": 0.3485,
+        "average_case_low": 0.17,
+        "average_case_high": 0.223
       },
       "person_last_patient": {
         "money": 0.1192,
@@ -301,49 +301,49 @@
     "steady": {
       "under_5000": {
         "one_step": 0.6334,
-        "one_step_patient": 0.7168,
-        "person_last": 0.634,
-        "person_last_patient": 0.7251,
-        "planner": 0.7553
+        "one_step_patient": 0.7155,
+        "person_last": 0.6326,
+        "person_last_patient": 0.7178,
+        "planner": 0.748
       },
       "5000_or_more": {
         "one_step": 0.5082,
         "one_step_patient": 0.5807,
         "person_last": 0.5961,
         "person_last_patient": 0.7286,
-        "planner": 0.7757
+        "planner": 0.7791
       }
     },
     "typical": {
       "under_5000": {
         "one_step": 0.5398,
         "one_step_patient": 0.6551,
-        "person_last": 0.5356,
-        "person_last_patient": 0.6618,
-        "planner": 0.6962
+        "person_last": 0.5341,
+        "person_last_patient": 0.659,
+        "planner": 0.6934
       },
       "5000_or_more": {
         "one_step": 0.4654,
         "one_step_patient": 0.5426,
         "person_last": 0.505,
         "person_last_patient": 0.6367,
-        "planner": 0.7239
+        "planner": 0.7273
       }
     },
     "harsh": {
       "under_5000": {
         "one_step": 0.4677,
         "one_step_patient": 0.6004,
-        "person_last": 0.4642,
-        "person_last_patient": 0.605,
-        "planner": 0.6359
+        "person_last": 0.4628,
+        "person_last_patient": 0.6022,
+        "planner": 0.6331
       },
       "5000_or_more": {
         "one_step": 0.4048,
         "one_step_patient": 0.4961,
-        "person_last": 0.3976,
-        "person_last_patient": 0.5623,
-        "planner": 0.6882
+        "person_last": 0.401,
+        "person_last_patient": 0.5657,
+        "planner": 0.6916
       }
     }
   }

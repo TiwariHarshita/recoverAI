@@ -23,6 +23,12 @@ Possible actions include retrying now or later, sending a payment link, asking f
 
 **Hard limits** always come first: quiet hours, contact limits, do-not-contact requests, disputes, the merchant's recovery window, and a person's approval for large amounts. Every decision is written to an audit trail.
 
+**Payment safety:**
+
+- If a payment fails a risk check, the agent doesn't contact the customer. The case goes to a person.
+- Before it creates any link, the agent asks Razorpay about the original payment, because a failed payment can still succeed days later. If it did, the agent stops asking for money.
+- If Razorpay's reply is lost, the agent looks for the link by its reference, so it can use it or cancel it.
+
 ## Results
 
 Share of the money at risk that was recovered, with the whole agent running on 1,000 simulated cases per customer type. Every method met the same cases:
@@ -30,8 +36,8 @@ Share of the money at risk that was recovered, with the whole agent running on 1
 | Method | Steady customers | Typical | Harsh |
 |---|---:|---:|---:|
 | One step at a time | 51.7% | 47.1% | 40.9% |
-| Hand to a person last, wait 96 hours | 72.8% | 63.8% | 56.5% |
-| **Planner** | **77.4%** | **72.2%** | **68.5%** |
+| Hand to a person last, wait 96 hours | 72.8% | 63.8% | 56.8% |
+| **Planner** | **77.7%** | **72.5%** | **68.8%** |
 
 Typical and harsh customers get tired of messages, pay slowly, or opt out. Approvals were given automatically. The customers' behaviour is an assumption, and the model learned from the same kind of simulated customers, so real results could differ.
 
@@ -54,7 +60,7 @@ Open http://localhost:8000, look at a case and its plan, then press **Advance 1 
 
 [render.yaml](render.yaml) sets up the demo on Render's free plan. In Render, choose **New**, then **Blueprint**, and pick this repository. It uses simulated payments only and needs no keys.
 
-The free plan stops the demo after 15 minutes without visitors. The next visit takes about a minute and starts the demo again on day 4.
+The free plan stops the demo after 15 minutes without visitors. The next visit takes about a minute and starts the demo again on day 7.
 
 ## Tech stack
 
