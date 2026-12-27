@@ -39,7 +39,7 @@ from app.integrations.razorpay import (
 )
 from app.policy.merchant_policy_engine import MerchantPolicyEngine
 from app.policy.models import PolicyContext
-from app.services.action_executor import RecoveryActionExecutor
+from app.services.action_executor import PAYMENT_LINK_ACTIONS, RecoveryActionExecutor
 from app.services.action_selector import select_best_recovery_action
 from app.services.candidate_actions import generate_candidate_actions
 from app.services.diagnosis import apply_diagnosis
@@ -57,6 +57,8 @@ CLOSED = {
 NEW = {RecoveryCaseStatus.OPEN, RecoveryCaseStatus.DIAGNOSED}
 INTERRUPTED_AFTER = timedelta(minutes=10)
 AWAITING_PAYMENT = {RecoveryCaseStatus.ACTION_EXECUTED, RecoveryCaseStatus.WAITING_CUSTOMER}
+ASKS_FOR_MONEY = PAYMENT_LINK_ACTIONS | {RecoveryActionType.DELAYED_RETRY}
+STILL_PROCESSING_WAIT = timedelta(hours=1)
 RETRIES = {RecoveryActionType.IMMEDIATE_RETRY, RecoveryActionType.DELAYED_RETRY}
 
 
@@ -422,6 +424,8 @@ class RecoveryService:
     def _run(self, case: RecoveryCase, action: RecoveryAction, execute: Callable) -> RecoveryCase:
         customer = self.context.ensure_customer(case)
         try:
+            if action.action_type in ASKS_FOR_MONEY and not self._still_unpaid(case, action):
+                return case
             # Only one link may be live, or the customer could pay twice.
             self._cancel_live_link(case)
             action = execute(case, action, customer=customer)
@@ -449,9 +453,59 @@ class RecoveryService:
                 "action_id": action.id,
                 "payment_link_id": action.metadata.get("razorpay_payment_link_id"),
                 "message": action.metadata.get("message"),
+                "original_payment": action.metadata.get("original_payment"),
             },
         )
         return case
+
+    def _still_unpaid(self, case: RecoveryCase, action: RecoveryAction) -> bool:
+        """Ask Razorpay about the original payment, which can succeed days after it failed.
+
+        False means no link may be sent, and the case has already been updated.
+        """
+        if not case.payment_id:
+            return True
+        payment = self.executor.fetch_payment(case.payment_id)
+        status = str(payment.get("status") or "unknown")
+        if status == "failed":
+            action.metadata = {**action.metadata, "original_payment": status}
+            return True
+        if status == "created":
+            self._schedule(
+                case,
+                action,
+                self.clock() + STILL_PROCESSING_WAIT,
+                "Razorpay is still processing the original payment.",
+            )
+            return False
+
+        self._cancel_pending_action(case)
+        paid = Decimal(int(payment.get("amount") or 0)) / 100
+        refunded = int(payment.get("amount_refunded") or 0) > 0
+        if status == "captured" and not refunded and paid >= case.amount_at_risk:
+            self._original_payment_succeeded(case)
+        elif status == "authorized":
+            self._escalate(
+                case,
+                "The bank approved the original payment after all. "
+                "Collect or refund it in Razorpay.",
+            )
+        else:
+            self._escalate(case, f"Razorpay now shows the original payment as {status}. Check it.")
+        return False
+
+    def _original_payment_succeeded(self, case: RecoveryCase) -> None:
+        self._cancel_link_quietly(case)
+        case.recovered_amount = case.amount_at_risk
+        case.status = RecoveryCaseStatus.RECOVERED
+        case.closed_at = self.clock()
+        self._save(case)
+        data = {"recovered_amount": str(case.recovered_amount), "original_payment": "captured"}
+        for event, message in (
+            (AuditEventType.PAYMENT_RECEIVED, "The original payment went through after all."),
+            (AuditEventType.CASE_RECOVERED, "Nobody was asked to pay again."),
+        ):
+            self._audit(case, event, AuditActor.RAZORPAY, message, data)
 
     def _execution_failed(
         self, case: RecoveryCase, action: RecoveryAction, exc: RazorpayIntegrationError

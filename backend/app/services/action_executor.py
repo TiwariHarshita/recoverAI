@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.domain.actions import RecoveryAction
 from app.domain.customer import Customer
@@ -118,6 +118,9 @@ class RecoveryActionExecutor:
         if action.action_type in PAYMENT_LINK_ACTIONS | {RecoveryActionType.DELAYED_RETRY}:
             return self._create_payment_link(recovery_case, action, customer)
         return self.execute(recovery_case, action, customer=customer)
+
+    def fetch_payment(self, payment_id: str) -> dict[str, Any]:
+        return self._client().fetch_payment(payment_id)
 
     def cancel_payment_link(self, payment_link_id: str) -> None:
         self._client().cancel_payment_link(payment_link_id)

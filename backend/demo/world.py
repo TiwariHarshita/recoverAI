@@ -73,6 +73,10 @@ class SimulatedRazorpay:
     def __init__(self) -> None:
         self.links: dict[str, dict[str, Any]] = {}
         self.outages: dict[str, int] = {}
+        self.payments: dict[str, dict[str, Any]] = {}  # Payments that did not simply fail.
+
+    def fetch_payment(self, payment_id: str) -> dict[str, Any]:
+        return {"id": payment_id, "status": "failed", **self.payments.get(payment_id, {})}
 
     def create_payment_link(self, request: PaymentLinkRequest) -> dict[str, Any]:
         case_id = request.notes["recoverai_case_id"]

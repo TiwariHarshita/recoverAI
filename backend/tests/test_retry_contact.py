@@ -28,6 +28,7 @@ from app.domain.enums import (
 )
 from app.domain.policies import MerchantPolicy
 from app.domain.recovery_case import RecoveryCase
+from app.integrations.razorpay import RazorpayTransportError
 from app.policy import MerchantPolicyEngine
 from app.policy.models import PolicyContext, PolicyReason
 from app.services.action_executor import PAYMENT_LINK_ACTIONS
@@ -52,6 +53,7 @@ def make_case(
         case_type=CaseType.PAYMENT_FAILURE,
         amount_at_risk=Decimal(amount),
         error_reason=reason,
+        payment_id="pay_original",
         created_at=now,
         updated_at=now,
     )
@@ -133,6 +135,12 @@ class FakeRazorpay:
     def __init__(self) -> None:
         self.requests = []
         self.cancelled = []
+        self.payment = {"status": "failed"}  # Set to an error to raise it.
+
+    def fetch_payment(self, payment_id):
+        if isinstance(self.payment, Exception):
+            raise self.payment
+        return {"id": payment_id, "amount": 500000, **self.payment}
 
     def cancel_payment_link(self, payment_link_id):
         self.cancelled.append(payment_link_id)
@@ -289,3 +297,54 @@ def test_fraud_warning_on_our_own_link_stops_further_contact(start_agent) -> Non
     assert agent.case.status == RecoveryCaseStatus.ESCALATED
     assert agent.razorpay.cancelled == ["plink_1"]
     assert len(agent.razorpay.requests) == 1
+
+
+def agent_about_to_send(start_agent, payment) -> Agent:
+    agent = start_agent(DAY)
+    agent.razorpay.payment = payment
+    agent.now += timedelta(hours=24)
+    agent.service.step("rc_retry")
+    return agent
+
+
+@pytest.mark.parametrize(
+    ("payment", "status"),
+    [
+        ({"status": "captured"}, RecoveryCaseStatus.RECOVERED),
+        ({"status": "authorized"}, RecoveryCaseStatus.ESCALATED),
+        ({"status": "refunded"}, RecoveryCaseStatus.ESCALATED),
+        ({"status": "captured", "amount_refunded": 100}, RecoveryCaseStatus.ESCALATED),
+        ({"status": "captured", "amount": 100}, RecoveryCaseStatus.ESCALATED),
+        ({"status": "something_new"}, RecoveryCaseStatus.ESCALATED),
+    ],
+)
+def test_customer_is_not_asked_again_when_the_original_payment_changed(
+    start_agent, payment, status
+) -> None:
+    agent = agent_about_to_send(start_agent, payment)
+
+    assert agent.razorpay.requests == []
+    assert agent.case.status == status
+    paid = Decimal("5000") if status == RecoveryCaseStatus.RECOVERED else Decimal("0")
+    assert agent.case.recovered_amount == paid
+
+
+def test_agent_waits_while_the_original_payment_is_processing(start_agent) -> None:
+    agent = agent_about_to_send(start_agent, {"status": "created"})
+    assert agent.razorpay.requests == []
+    assert agent.case.status == RecoveryCaseStatus.ACTION_SCHEDULED
+
+    agent.razorpay.payment = {"status": "failed"}
+    agent.now += timedelta(hours=1)
+    agent.service.step("rc_retry")
+    assert len(agent.razorpay.requests) == 1
+
+
+def test_nothing_is_sent_when_razorpay_cannot_confirm_the_payment(start_agent) -> None:
+    agent = agent_about_to_send(start_agent, RazorpayTransportError("timed out"))
+    for _ in range(3):
+        agent.now += timedelta(hours=1)
+        agent.service.step("rc_retry")
+
+    assert agent.razorpay.requests == []
+    assert agent.case.status == RecoveryCaseStatus.ESCALATED
