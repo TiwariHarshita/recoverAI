@@ -23,6 +23,7 @@ from app.db.repositories import (
 from app.domain.actions import RecoveryAction
 from app.domain.enums import ActionStatus, AuditEventType, RecoveryActionType, RecoveryCaseStatus
 from demo.world import DemoWorld
+from simulator import BEHAVIOURS
 
 
 def do_nothing_baseline(world: DemoWorld) -> Decimal:
@@ -105,6 +106,7 @@ def summarise(world: DemoWorld) -> dict:
         "failed_razorpay_calls": failed_calls,
         "live_links_after_close": live_links_after_close,
         "audit_events": audit_events,
+        "customers_opted_out": len(world.opted_out),
     }
 
 
@@ -113,16 +115,20 @@ def main() -> None:
     parser.add_argument("--cases", type=int, default=200)
     parser.add_argument("--seeds", type=int, nargs="+", default=[3001, 3002, 3003])
     parser.add_argument("--output", type=Path, default=BATCH_RUN_PATH)
+    parser.add_argument("--customers", choices=sorted(BEHAVIOURS), default="steady")
     args = parser.parse_args()
 
     runs = []
     for seed in args.seeds:
         with tempfile.TemporaryDirectory() as folder:
             world = DemoWorld(
-                cases=args.cases, seed=seed, database_url=f"sqlite+pysqlite:///{folder}/batch.db"
+                cases=args.cases,
+                seed=seed,
+                database_url=f"sqlite+pysqlite:///{folder}/batch.db",
+                behaviour=BEHAVIOURS[args.customers],
             )
             world.advance(24 * 50, auto_approve=True)
-            run = {"seed": seed, **summarise(world)}
+            run = {"seed": seed, "customers": args.customers, **summarise(world)}
             world.engine.dispose()
         runs.append(run)
         print(json.dumps(run, indent=2))

@@ -5,7 +5,13 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.domain.actions import RecoveryAction
-from app.domain.enums import CommunicationChannel, RecoveryActionType
+from app.domain.enums import ActionStatus, CommunicationChannel, RecoveryActionType
+from app.db.repositories import (
+    CustomerRepository,
+    RecoveryActionRepository,
+    RecoveryCaseRepository,
+)
+from demo.world import CONTACTS, DemoWorld
 from simulator import (
     HARSH,
     STEADY,
@@ -84,3 +90,25 @@ def test_steady_customers_ignore_history_and_others_do_not() -> None:
 
     assert chance(STEADY, days_ago(1, 2)) == chance(STEADY, []) == chance(TYPICAL, [])
     assert chance(HARSH, days_ago(1, 2)) < chance(TYPICAL, days_ago(1, 2)) < chance(TYPICAL, [])
+
+
+def test_the_agent_leaves_customers_alone_once_they_opt_out(tmp_path) -> None:
+    always = CustomerBehaviour(name="always opts out", opt_out_per_contact=1)
+    world = DemoWorld(
+        cases=15, seed=71, database_url=f"sqlite+pysqlite:///{tmp_path}/demo.db", behaviour=always
+    )
+    world.advance(24 * 10, auto_approve=True)
+
+    assert world.opted_out
+    with world.factory() as session:
+        for case in RecoveryCaseRepository(session).list_recent(limit=None):
+            if case.customer_id not in world.opted_out:
+                continue
+            assert CustomerRepository(session).get(case.customer_id).do_not_contact
+            contacts = [
+                action
+                for action in RecoveryActionRepository(session).list_for_case(case.id)
+                if action.action_type in CONTACTS and action.status == ActionStatus.EXECUTED
+            ]
+            assert len(contacts) <= 1
+    world.engine.dispose()

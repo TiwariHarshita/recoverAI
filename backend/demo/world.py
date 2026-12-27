@@ -36,6 +36,7 @@ from app.db.repositories import (
     RecoveryCaseRepository,
     SubscriptionRepository,
 )
+from app.domain.actions import RecoveryAction
 from app.domain.audit import AuditEvent
 from app.domain.enums import (
     ActionStatus,
@@ -45,14 +46,17 @@ from app.domain.enums import (
 )
 from app.integrations.razorpay import PaymentLinkRequest, RazorpayAPIError
 from app.integrations.razorpay_webhooks import RazorpayWebhookSettings
+from app.policy import MerchantPolicyEngine
 from app.services.recovery_service import RecoveryService, run_due_cases
 from app.services.webhook_processor import RazorpayWebhookProcessor
-from simulator.cases import generate_recovery_cases
+from simulator.cases import SyntheticRecoveryScenario, generate_recovery_cases
+from simulator.customer_behaviour import STEADY, CustomerBehaviour
 from simulator.customers import generate_synthetic_population
 from simulator.environment import RecoveryEnvironment
 
 
 WEBHOOK_SECRET = "demo-only-webhook-secret"
+CONTACTS = MerchantPolicyEngine.CUSTOMER_CONTACT_ACTIONS
 
 
 class SimulatedRazorpay:
@@ -98,9 +102,11 @@ class DemoWorld:
         seed: int = 2027,
         database_url: str = "sqlite+pysqlite:///recoverai_demo.db",
         probability_model: Any | None = None,
+        behaviour: CustomerBehaviour = STEADY,
     ) -> None:
         self.case_count = cases
         self.seed = seed
+        self.behaviour = behaviour
         self.lock = RLock()
         # Requests take turns using the demo. This can't be a thread lock, because
         # FastAPI may finish a request on a different thread from the one it began on.
@@ -118,9 +124,12 @@ class DemoWorld:
             drop_schema(self.engine)
             create_schema(self.engine)
             self.razorpay = SimulatedRazorpay()
-            self.environment = RecoveryEnvironment(seed=self.seed + 2)
+            self.environment = RecoveryEnvironment(
+                seed=self.seed + 2, behaviour=self.behaviour
+            )
             self.pending: list[tuple[datetime, str, str, str]] = []
             self.simulated: set[str] = set()
+            self.opted_out: set[str] = set()
             self.events = 0
 
             population = generate_synthetic_population(
@@ -220,11 +229,13 @@ class DemoWorld:
             for case in cases.list_recent(limit=None):
                 if case.status in {RecoveryCaseStatus.RECOVERED, RecoveryCaseStatus.STOPPED}:
                     continue
-                for action in actions.list_for_case(case.id):
+                history = actions.list_for_case(case.id)
+                for action in history:
                     if action.status != ActionStatus.EXECUTED or action.id in self.simulated:
                         continue
                     self.simulated.add(action.id)
                     scenario = self.scenarios[case.id].model_copy(update={"case": case})
+                    before = self._contacts(history, action)
                     attempt = action.model_copy(update={"status": ActionStatus.APPROVED})
                     outcome = self.environment.simulate_action(
                         scenario,
@@ -232,7 +243,10 @@ class DemoWorld:
                         self.customers[case.customer_id],
                         attempt,
                         now=self.now,
+                        contacts=before,
                     )
+                    if not outcome.success and action.action_type in CONTACTS:
+                        self._maybe_opt_out(session, scenario, action, [*before, self.now])
                     if outcome.success and outcome.recovered_at:
                         heapq.heappush(
                             self.pending,
@@ -243,6 +257,33 @@ class DemoWorld:
                                 str(outcome.recovered_amount_this_action),
                             ),
                         )
+
+    @staticmethod
+    def _contacts(history: list[RecoveryAction], current: RecoveryAction) -> list[datetime]:
+        """When the customer was contacted about this case before the current action."""
+        return [
+            action.executed_at
+            for action in history
+            if action.id != current.id
+            and action.action_type in CONTACTS
+            and action.status == ActionStatus.EXECUTED
+            and action.executed_at
+        ]
+
+    def _maybe_opt_out(
+        self,
+        session: Session,
+        scenario: SyntheticRecoveryScenario,
+        action: RecoveryAction,
+        contacts: list[datetime],
+    ) -> None:
+        if not self.environment.opts_out(scenario, action, contacts=contacts, now=self.now):
+            return
+        customer_id = scenario.case.customer_id
+        self.opted_out.add(customer_id)
+        customer = self.customers[customer_id].model_copy(update={"do_not_contact": True})
+        self.customers[customer_id] = customer
+        CustomerRepository(session).save(customer)
 
     def _deliver_payments(self) -> None:
         while self.pending and self.pending[0][0] <= self.now:
