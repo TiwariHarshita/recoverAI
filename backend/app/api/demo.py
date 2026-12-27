@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -27,23 +28,24 @@ def results() -> dict[str, Any]:
     }
 
 
-def _demo(request: Request) -> Any:
+async def _demo(request: Request) -> AsyncIterator[Any]:
     demo = demo_world(request)
     if demo is None:
         raise HTTPException(404, "Only available in demo mode.")
-    return demo
+    async with demo.gate:
+        yield demo
 
 
 @router.post("/demo/advance")
-def advance(request: Request, hours: int = Query(default=24, ge=1, le=72)) -> dict[str, Any]:
-    demo = _demo(request)
+def advance(
+    demo: Any = Depends(_demo), hours: int = Query(default=24, ge=1, le=72)
+) -> dict[str, Any]:
     demo.advance(hours)
     return demo.status()
 
 
 @router.post("/demo/reset")
-def reset(request: Request) -> dict[str, Any]:
-    demo = _demo(request)
+def reset(demo: Any = Depends(_demo)) -> dict[str, Any]:
     demo.reset()
     demo.advance(0)
     return demo.status()

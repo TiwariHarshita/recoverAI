@@ -28,9 +28,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         demo.advance(0)
         app.state.demo = demo
 
-        def demo_session():
-            with demo.lock, session_scope(demo.factory) as session:
-                yield session
+        async def demo_session():
+            async with demo.gate:
+                with session_scope(demo.factory) as session:
+                    yield session
 
         app.dependency_overrides[get_db_session] = demo_session
     yield
