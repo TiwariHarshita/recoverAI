@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import (
     datetime,
     timedelta,
@@ -27,6 +28,10 @@ from app.domain.recovery_case import RecoveryCase
 
 from simulator.cases import (
     SyntheticRecoveryScenario,
+)
+from simulator.customer_behaviour import (
+    STEADY,
+    CustomerBehaviour,
 )
 from simulator.merchants import (
     SyntheticMerchant,
@@ -148,8 +153,10 @@ class RecoveryEnvironment:
         self,
         *,
         seed: int = 42,
+        behaviour: CustomerBehaviour = STEADY,
     ) -> None:
         self.seed = seed
+        self.behaviour = behaviour
 
     # ========================================================
     # PUBLIC: LATENT PROBABILITY
@@ -163,6 +170,7 @@ class RecoveryEnvironment:
         action: RecoveryAction,
         *,
         now: datetime,
+        contacts: Sequence[datetime] = (),
     ) -> float:
         """
         Calculate the hidden probability that the supplied action
@@ -342,8 +350,9 @@ class RecoveryEnvironment:
             )
         )
 
-        return self._clamp_probability(
-            probability
+        # Earlier contacts on this case leave the customer less willing to pay.
+        return self._clamp_probability(probability) * self.behaviour.willingness(
+            customer.id, action_type, contacts, now
         )
 
     # ========================================================
@@ -359,6 +368,7 @@ class RecoveryEnvironment:
         *,
         now: datetime,
         rollout_index: int = 0,
+        contacts: Sequence[datetime] = (),
     ) -> SimulationResult:
         """
         Simulate execution and eventual result of one recovery action.
@@ -379,6 +389,7 @@ class RecoveryEnvironment:
                 customer=customer,
                 action=action,
                 now=now,
+                contacts=contacts,
             )
         )
 
@@ -426,6 +437,24 @@ class RecoveryEnvironment:
             draw=draw,
             rollout_index=rollout_index,
         )
+
+    # ========================================================
+    # PUBLIC: OPTING OUT
+    # ========================================================
+
+    def opts_out(
+        self,
+        scenario: SyntheticRecoveryScenario,
+        action: RecoveryAction,
+        *,
+        contacts: Sequence[datetime],
+        now: datetime,
+    ) -> bool:
+        """Whether the customer reacts to an ignored contact by asking for no more."""
+        draw = self._stable_uniform(
+            scenario=scenario, action=action, rollout_index=0, stream="opt_out"
+        )
+        return draw < self.behaviour.opt_out_chance(contacts, now)
 
     # ========================================================
     # AMOUNT ADJUSTMENT
@@ -1023,14 +1052,8 @@ class RecoveryEnvironment:
             )
         )
 
-        return (
-            minimum
-            + (
-                maximum
-                - minimum
-            )
-            * draw
-        )
+        delay_hours = minimum + (maximum - minimum) * draw
+        return delay_hours * self.behaviour.delay_multiplier(scenario.case.customer_id or "")
 
     # ========================================================
     # CASE UPDATE

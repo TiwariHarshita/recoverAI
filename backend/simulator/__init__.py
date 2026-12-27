@@ -9,6 +9,14 @@ from simulator.cases import (
     generate_recovery_cases,
 )
 
+from simulator.customer_behaviour import (
+    BEHAVIOURS,
+    HARSH,
+    STEADY,
+    TYPICAL,
+    CustomerBehaviour,
+)
+
 from simulator.customers import (
     SyntheticPopulation,
     generate_customers_for_merchant,
@@ -28,6 +36,11 @@ from simulator.merchants import (
 
 
 __all__ = [
+    "BEHAVIOURS",
+    "HARSH",
+    "STEADY",
+    "TYPICAL",
+    "CustomerBehaviour",
     "MerchantArchetype",
     "SyntheticMerchant",
     "SyntheticPopulation",
