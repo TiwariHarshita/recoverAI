@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import time
+from threading import Thread
+
+import httpx
+import uvicorn
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -24,6 +29,44 @@ def test_demo_app_starts_and_moves_cases_forward(tmp_path, monkeypatch) -> None:
             detail = client.get(f"/api/cases/{case['id']}").json()
             assert detail["audit"]
     finally:
+        app.dependency_overrides.clear()
+        if hasattr(app.state, "demo"):
+            app.state.demo.engine.dispose()
+            del app.state.demo
+
+
+def test_demo_answers_many_requests_at_once(tmp_path, monkeypatch) -> None:
+    """Uses a real server, because the old freeze depended on real request timing."""
+    monkeypatch.setenv("RECOVERAI_DEMO", "1")
+    monkeypatch.chdir(tmp_path)
+    server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="critical"))
+    server_thread = Thread(target=server.run, daemon=True)
+    answered: list[int] = []
+
+    def ask(path: str) -> None:
+        for _ in range(50):
+            answered.append(httpx.get(f"{address}{path}", timeout=5).status_code)
+
+    try:
+        server_thread.start()
+        deadline = time.monotonic() + 30
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(0.05)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        address = f"http://127.0.0.1:{port}"
+        threads = [
+            Thread(target=ask, args=(path,), daemon=True)
+            for path in ("/api/summary", "/api/cases") * 3
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+        assert answered == [200] * 300
+    finally:
+        server.should_exit = True
+        server.force_exit = True
+        server_thread.join(timeout=5)
         app.dependency_overrides.clear()
         if hasattr(app.state, "demo"):
             app.state.demo.engine.dispose()
