@@ -3,9 +3,10 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.api.cases import router as cases_router
@@ -15,6 +16,15 @@ from app.config import demo_mode, demo_start_day
 
 
 STATIC = Path(__file__).resolve().parent / "static"
+
+
+class DashboardFiles(StaticFiles):
+    """Makes browsers check for a new version, so an update shows straight away."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 @asynccontextmanager
@@ -41,12 +51,12 @@ app = FastAPI(title="RecoverAI", version="1.0.0", lifespan=lifespan)
 app.include_router(webhooks_router)
 app.include_router(cases_router)
 app.include_router(demo_router)
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.mount("/static", DashboardFiles(directory=STATIC), name="static")
 
 
 @app.get("/", include_in_schema=False)
 def dashboard() -> FileResponse:
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/health")

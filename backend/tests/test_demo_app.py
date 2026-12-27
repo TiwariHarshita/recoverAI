@@ -109,3 +109,12 @@ def test_demo_can_open_a_few_days_in(tmp_path, monkeypatch) -> None:
         if hasattr(app.state, "demo"):
             app.state.demo.engine.dispose()
             del app.state.demo
+
+
+def test_browsers_check_for_a_new_dashboard() -> None:
+    client = TestClient(app)
+    for path in ("/", "/static/style.css", "/static/app.js"):
+        first = client.get(path)
+        assert first.headers["cache-control"] == "no-cache"
+    again = client.get("/static/app.js", headers={"if-none-match": first.headers["etag"]})
+    assert again.status_code == 304
