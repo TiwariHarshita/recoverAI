@@ -51,9 +51,9 @@ class FakeRazorpay:
         }
 
 
-class SameChanceForAll:
-    def predict_recovery_probability(self, frame):
-        return np.full(len(frame), 0.5)
+class OnlyLinksWork:
+    def predict(self, frame):
+        return np.where(frame["action_type"] == "create_payment_link", 0.9, 0.0)
 
 
 def add_cases(factory, count: int) -> None:
@@ -96,7 +96,7 @@ def test_two_workers_send_each_customer_one_link(db) -> None:
             session,
             settings=AgentSettings(),
             razorpay_client=razorpay,
-            probability_model=SameChanceForAll(),
+            probability_model=OnlyLinksWork(),
             clock=lambda: NOON_IN_INDIA,
         )
 
@@ -179,7 +179,7 @@ def agent(session, razorpay) -> RecoveryService:
         session,
         settings=AgentSettings(),
         razorpay_client=razorpay,
-        probability_model=SameChanceForAll(),
+        probability_model=OnlyLinksWork(),
         clock=lambda: NOON_IN_INDIA,
     )
 

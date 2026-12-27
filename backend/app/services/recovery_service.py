@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.config import MODEL_PATH, AgentSettings
+from app.config import MODEL_PATH, STEP_MODEL_PATH, AgentSettings
 from app.db.database import session_scope
 from app.db.repositories import (
     AuditEventRepository,
@@ -21,6 +21,7 @@ from app.domain.action_scoring import ActionSelectionResult, SelectionOutcome
 from app.domain.actions import RecoveryAction
 from app.domain.audit import AuditEvent
 from app.domain.customer import Customer
+from app.domain.diagnosis import DiagnosisResult
 from app.domain.enums import (
     ActionStatus,
     AuditActor,
@@ -42,6 +43,7 @@ from app.services.action_executor import RecoveryActionExecutor
 from app.services.action_selector import select_best_recovery_action
 from app.services.candidate_actions import generate_candidate_actions
 from app.services.diagnosis import apply_diagnosis
+from app.services.planner import RecoveryPlanner
 from app.services.recovery_context import RecoveryContextBuilder
 
 
@@ -67,6 +69,13 @@ def load_default_model():
     from app.ml.catboost_model import CatBoostRecoveryModel
 
     return CatBoostRecoveryModel.load(MODEL_PATH)
+
+
+@lru_cache(maxsize=1)
+def load_step_model():
+    from app.ml.step_chance import StepChanceModel
+
+    return StepChanceModel.load(STEP_MODEL_PATH)
 
 
 class RecoveryService:
@@ -221,18 +230,7 @@ class RecoveryService:
             action.created_at = self.clock()
 
         try:
-            result = select_best_recovery_action(
-                recovery_case=case,
-                customer=customer,
-                diagnosis=diagnosis,
-                candidate_actions=candidates,
-                merchant=self.context.merchant_profile(case),
-                merchant_policy=self.context.merchant_policy(case.merchant_id),
-                policy_context=self._policy_context(case, customer, history),
-                source_context=self.context.source(case),
-                probability_model=self._probability_model(),
-                policy_engine=self.policy_engine,
-            )
+            result = self._decide(case, customer, diagnosis, candidates, history)
         except Exception as exc:  # A scoring fault must never drop the case.
             logger.exception("Could not score recovery case %s", case.id)
             self._audit(
@@ -296,6 +294,47 @@ class RecoveryService:
         if case.status != RecoveryCaseStatus.PLANNED or case.selected_action_id != action.id:
             return case
         return self._execute(case, action)
+
+    def _decide(
+        self,
+        case: RecoveryCase,
+        customer: Customer,
+        diagnosis: DiagnosisResult,
+        candidates: list[RecoveryAction],
+        history: list[RecoveryAction],
+    ) -> ActionSelectionResult:
+        merchant = self.context.merchant_profile(case)
+        policy = self.context.merchant_policy(case.merchant_id)
+        context = self._policy_context(case, customer, history)
+        source = self.context.source(case)
+        if self.settings.decisions == "plan":
+            planner = RecoveryPlanner(
+                self._probability_model(),
+                engine=self.policy_engine,
+                max_steps=self.settings.max_steps_per_case,
+            )
+            return planner.plan(
+                case=case,
+                customer=customer,
+                diagnosis=diagnosis,
+                candidates=candidates,
+                merchant=merchant,
+                policy=policy,
+                context=context,
+                source=source,
+            )
+        return select_best_recovery_action(
+            recovery_case=case,
+            customer=customer,
+            diagnosis=diagnosis,
+            candidate_actions=candidates,
+            merchant=merchant,
+            merchant_policy=policy,
+            policy_context=context,
+            source_context=source,
+            probability_model=self._probability_model(),
+            policy_engine=self.policy_engine,
+        )
 
     def _stopping_reason(
         self, case: RecoveryCase, history: list[RecoveryAction]
@@ -550,6 +589,8 @@ class RecoveryService:
             started = (action.executed_at if action else None) or case.updated_at
             waiting = action is not None and action.action_type == RecoveryActionType.WAIT
             hours = self.settings.wait_hours if waiting else self.settings.follow_up_hours
+            if action is not None:  # A plan chooses its own waiting time.
+                hours = action.metadata.get("follow_up_hours", hours)
             return started + timedelta(hours=hours) <= now
         if case.status == RecoveryCaseStatus.WAITING_APPROVAL:
             # An unanswered approval must not stay open for ever.
@@ -581,7 +622,8 @@ class RecoveryService:
 
     def _probability_model(self):
         if self._model is None:
-            self._model = load_default_model()
+            planning = self.settings.decisions == "plan"
+            self._model = load_step_model() if planning else load_default_model()
         return self._model
 
     def _record_decision(self, case: RecoveryCase, result: ActionSelectionResult) -> None:
@@ -619,7 +661,8 @@ class RecoveryService:
                         "policy": score.execution_policy_decision.value,
                     }
                     for score in result.scored_actions
-                ]
+                ],
+                "plan": [step.model_dump(mode="json") for step in result.plan],
             },
         )
 

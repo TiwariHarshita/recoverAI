@@ -8,8 +8,10 @@ from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 MODEL_PATH = BACKEND_DIR / "artifacts" / "models" / "catboost_recovery.cbm"
+STEP_MODEL_PATH = BACKEND_DIR / "artifacts" / "models" / "step_chance.joblib"
 EVALUATION_PATH = BACKEND_DIR / "artifacts" / "evaluation" / "batch_evaluation.json"
 BATCH_RUN_PATH = BACKEND_DIR / "artifacts" / "evaluation" / "agent_batch_run.json"
+DECISIONS_PATH = BACKEND_DIR / "artifacts" / "evaluation" / "decision_comparison.json"
 
 
 def _flag(name: str, default: bool = False) -> bool:
@@ -46,15 +48,23 @@ class AgentSettings:
     # When automation runs out, amounts from here up go to a person.
     escalation_minimum: Decimal = Decimal("2000")
 
+    # "plan" compares whole sequences of steps. "one_step" only looks at the next one.
+    decisions: str = "plan"
+
     # Off by default: links are created but Razorpay does not message anyone.
     notify_customers: bool = False
 
     # Used until a merchant has its own history.
     merchant_archetype: str = "ecommerce"
 
+    def __post_init__(self) -> None:
+        if self.decisions not in {"one_step", "plan"}:
+            raise ValueError(f"Unknown way of deciding: {self.decisions!r}. Use one_step or plan.")
+
     @classmethod
     def from_env(cls) -> "AgentSettings":
         return cls(
             notify_customers=_flag("RECOVERAI_NOTIFY_CUSTOMERS"),
+            decisions=os.getenv("RECOVERAI_DECISIONS", cls.decisions),
             merchant_archetype=os.getenv("RECOVERAI_MERCHANT_ARCHETYPE", "ecommerce"),
         )

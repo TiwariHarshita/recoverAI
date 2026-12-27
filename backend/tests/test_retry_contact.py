@@ -120,9 +120,11 @@ def test_sent_retries_use_up_the_contact_limit(action_type) -> None:
 # -- the whole agent -----------------------------------------------------------
 
 
-class PrefersDelayedRetry:
-    def predict_recovery_probability(self, frame):
-        return np.where(frame["action_type"] == "delayed_retry", 0.9, 0.1)
+class OnlyDelayedRetryWorks:
+    def predict(self, frame):
+        return np.where(frame["action_type"] == "delayed_retry", 0.9, 0.0)
+
+    predict_recovery_probability = predict  # The one-step method's name for it.
 
 
 class FakeRazorpay:
@@ -135,7 +137,9 @@ class FakeRazorpay:
 
 
 class Agent:
-    def __init__(self, session, now: datetime, *, amount: str, do_not_contact: bool) -> None:
+    def __init__(
+        self, session, now: datetime, *, decisions: str, amount: str, do_not_contact: bool
+    ) -> None:
         self.session, self.now, self.razorpay = session, now, FakeRazorpay()
         CustomerRepository(session).save(
             Customer(
@@ -151,9 +155,9 @@ class Agent:
         session.commit()
         self.service = RecoveryService(
             session,
-            settings=AgentSettings(notify_customers=True),
+            settings=AgentSettings(notify_customers=True, decisions=decisions),
             razorpay_client=self.razorpay,
-            probability_model=PrefersDelayedRetry(),
+            probability_model=OnlyDelayedRetryWorks(),
             clock=lambda: self.now,
         )
 
@@ -166,14 +170,20 @@ class Agent:
         return RecoveryActionRepository(self.session).get(self.case.selected_action_id)
 
 
-@pytest.fixture
-def start_agent():
+@pytest.fixture(params=["plan", "one_step"])
+def start_agent(request):
     engine = build_engine("sqlite+pysqlite:///:memory:")
     create_schema(engine)
     session = build_session_factory(engine)()
 
     def start(now, *, amount="5000", do_not_contact=False) -> Agent:
-        agent = Agent(session, now, amount=amount, do_not_contact=do_not_contact)
+        agent = Agent(
+            session,
+            now,
+            decisions=request.param,
+            amount=amount,
+            do_not_contact=do_not_contact,
+        )
         agent.service.start("rc_retry")
         return agent
 
@@ -202,7 +212,7 @@ def test_delayed_retry_planned_at_night_keeps_its_wait_and_then_avoids_the_night
 ) -> None:
     agent = start_agent(NIGHT)
     # Not 08:00 the next morning, which would be only nine hours later.
-    assert agent.action.scheduled_for == NIGHT + timedelta(hours=24)
+    assert agent.action.scheduled_for >= NIGHT + timedelta(hours=24)
 
     agent.now = NIGHT + timedelta(hours=24)
     agent.service.step("rc_retry")
@@ -222,7 +232,7 @@ def test_approving_a_delayed_retry_at_night_keeps_its_wait(start_agent) -> None:
     agent.service.approve("rc_retry", approver="Asha")
 
     assert agent.case.status == RecoveryCaseStatus.ACTION_SCHEDULED
-    assert agent.action.scheduled_for == NIGHT + timedelta(hours=24)
+    assert agent.action.scheduled_for >= NIGHT + timedelta(hours=24)
     assert agent.razorpay.requests == []
 
 

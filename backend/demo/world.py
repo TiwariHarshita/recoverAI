@@ -103,6 +103,9 @@ class DemoWorld:
         database_url: str = "sqlite+pysqlite:///recoverai_demo.db",
         probability_model: Any | None = None,
         behaviour: CustomerBehaviour = STEADY,
+        settings: AgentSettings | None = None,
+        service_class: type[RecoveryService] = RecoveryService,
+        tick_minutes: int = 15,
     ) -> None:
         self.case_count = cases
         self.seed = seed
@@ -113,7 +116,9 @@ class DemoWorld:
         self.gate = asyncio.Lock()
         self.engine = build_engine(database_url)
         self.factory: sessionmaker[Session] = build_session_factory(self.engine)
-        self.settings = AgentSettings()
+        self.settings = settings or AgentSettings()
+        self.service_class = service_class
+        self.tick = timedelta(minutes=tick_minutes)
         self.model = probability_model
         self.reset()
 
@@ -187,7 +192,7 @@ class DemoWorld:
     # -- running -------------------------------------------------------
 
     def service(self, session: Session) -> RecoveryService:
-        return RecoveryService(
+        return self.service_class(
             session,
             settings=self.settings,
             razorpay_client=self.razorpay,
@@ -196,7 +201,7 @@ class DemoWorld:
         )
 
     def advance(self, hours: int, *, auto_approve: bool = False) -> None:
-        """Move the clock in 15-minute steps, delivering payments as they happen."""
+        """Move the clock in small steps, delivering payments as they happen."""
         with self.lock:
             end = self.now + timedelta(hours=hours)
             while True:
@@ -207,7 +212,7 @@ class DemoWorld:
                 self._simulate_customers()
                 if self.now >= end:
                     return
-                self.now += timedelta(minutes=15)
+                self.now += self.tick
 
     def _approve_all(self) -> None:
         with self._session() as session:
