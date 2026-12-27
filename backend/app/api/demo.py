@@ -50,6 +50,5 @@ def advance(
 
 @router.post("/demo/reset")
 def reset(demo: Any = Depends(_demo)) -> dict[str, Any]:
-    demo.reset()
-    demo.advance(0)
+    demo.restart()
     return demo.status()

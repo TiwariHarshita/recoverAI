@@ -25,6 +25,11 @@ def demo_mode() -> bool:
     return _flag("RECOVERAI_DEMO")
 
 
+def demo_start_day() -> int:
+    """How many days of the demo have already happened when it opens."""
+    return min(30, max(0, int(os.getenv("RECOVERAI_DEMO_START_DAY") or 0)))
+
+
 def api_key() -> str | None:
     return (os.getenv("RECOVERAI_API_KEY") or "").strip() or None
 

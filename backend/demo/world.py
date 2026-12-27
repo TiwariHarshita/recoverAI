@@ -106,6 +106,7 @@ class DemoWorld:
         settings: AgentSettings | None = None,
         service_class: type[RecoveryService] = RecoveryService,
         tick_minutes: int = 60,
+        start_day: int = 0,
     ) -> None:
         self.case_count = cases
         self.seed = seed
@@ -120,6 +121,7 @@ class DemoWorld:
         self.service_class = service_class
         self.tick = timedelta(minutes=tick_minutes)
         self.model = probability_model
+        self.start_day = start_day
         self.reset()
 
     # -- setup ---------------------------------------------------------
@@ -199,6 +201,12 @@ class DemoWorld:
             probability_model=self.model,
             clock=lambda: self.now,
         )
+
+    def restart(self) -> None:
+        """Go back to the first day, or to the day this demo opens on."""
+        with self.lock:
+            self.reset()
+            self.advance(24 * self.start_day)
 
     def advance(self, hours: int, *, auto_approve: bool = False) -> None:
         """Move the clock in small steps, delivering payments as they happen."""

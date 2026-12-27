@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from app.api.cases import router as cases_router
 from app.api.demo import router as demo_router
 from app.api.webhooks import router as webhooks_router
-from app.config import demo_mode
+from app.config import demo_mode, demo_start_day
 
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -24,8 +24,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         from app.db.database import session_scope
         from demo.world import DemoWorld
 
-        demo = DemoWorld()
-        demo.advance(0)
+        demo = DemoWorld(start_day=demo_start_day())
+        demo.advance(24 * demo.start_day)
         app.state.demo = demo
 
         async def demo_session():

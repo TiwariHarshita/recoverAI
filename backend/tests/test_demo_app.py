@@ -84,3 +84,20 @@ def test_case_api_is_closed_without_a_key(monkeypatch) -> None:
     with TestClient(app) as client:
         assert client.get("/api/cases").status_code == 401
         assert client.get("/api/cases", headers={"x-api-key": "wrong"}).status_code == 401
+
+
+def test_demo_can_open_a_few_days_in(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("RECOVERAI_DEMO", "1")
+    monkeypatch.setenv("RECOVERAI_DEMO_START_DAY", "3")
+    monkeypatch.chdir(tmp_path)
+    try:
+        with TestClient(app) as client:
+            assert client.get("/api/status").json()["clock"]["day"] == 3
+            assert float(client.get("/api/summary").json()["recovered_amount"]) > 0
+            client.post("/api/demo/advance")
+            assert client.post("/api/demo/reset").json()["day"] == 3
+    finally:
+        app.dependency_overrides.clear()
+        if hasattr(app.state, "demo"):
+            app.state.demo.engine.dispose()
+            del app.state.demo
