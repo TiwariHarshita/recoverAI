@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -41,6 +42,7 @@ async def _demo(request: Request) -> AsyncIterator[Any]:
     if demo is None:
         raise HTTPException(404, "Only available in demo mode.")
     async with demo.gate:
+        demo.last_used = time.monotonic()
         yield demo
 
 

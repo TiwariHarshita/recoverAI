@@ -30,6 +30,11 @@ def demo_start_day() -> int:
     return min(30, max(0, int(os.getenv("RECOVERAI_DEMO_START_DAY") or 0)))
 
 
+def public_url() -> str | None:
+    """Where the app is hosted. Render sets this itself; it is empty on your own computer."""
+    return (os.getenv("RENDER_EXTERNAL_URL") or "").strip() or None
+
+
 def api_key() -> str | None:
     return (os.getenv("RECOVERAI_API_KEY") or "").strip() or None
 

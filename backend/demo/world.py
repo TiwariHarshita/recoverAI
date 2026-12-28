@@ -133,6 +133,7 @@ class DemoWorld:
         # Requests take turns using the demo. This can't be a thread lock, because
         # FastAPI may finish a request on a different thread from the one it began on.
         self.gate = asyncio.Lock()
+        self.last_used: float | None = None  # When a visitor last used the demo.
         self.engine = build_engine(database_url)
         self.factory: sessionmaker[Session] = build_session_factory(self.engine)
         self.settings = settings or AgentSettings()

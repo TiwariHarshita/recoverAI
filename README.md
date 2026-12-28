@@ -4,7 +4,7 @@ A backend that helps Razorpay merchants recover failed payments. It works out wh
 
 [![Watch the demo video](docs/demo-cover.jpg)](https://cdn.jsdelivr.net/gh/TiwariHarshita/recoverAI@main/docs/demo.mp4)
 
-**[Watch the 85-second demo](https://cdn.jsdelivr.net/gh/TiwariHarshita/recoverAI@main/docs/demo.mp4)** · **[Try it live](https://recoverai-mpdx.onrender.com)** (the first visit can take about a minute)
+**[Watch the 85-second demo](https://cdn.jsdelivr.net/gh/TiwariHarshita/recoverAI@main/docs/demo.mp4)** · **[Try it live](https://recoverai-mpdx.onrender.com)** (if it is asleep, the first visit can take a few minutes)
 
 <sub>All payments and results in the video are simulated. Voice: AI-generated with [ElevenLabs](https://elevenlabs.io).</sub>
 
@@ -66,7 +66,7 @@ Open http://localhost:8000, look at a case and its plan, then press **Advance 1 
 
 [render.yaml](render.yaml) sets up the demo on Render's free plan. In Render, choose **New**, then **Blueprint**, and pick this repository. It uses simulated payments only and needs no keys.
 
-The free plan stops the demo after 15 minutes without visitors. The next visit takes about a minute and starts the demo again on day 7.
+The free plan stops the demo after 15 minutes without visitors, so the app visits its own `/health` page every 10 minutes to stay awake. After 30 minutes without visitors it goes back to day 7. If the demo does stop, the next visit can take two or three minutes.
 
 ## Tech stack
 
